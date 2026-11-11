@@ -8,6 +8,7 @@ import com.qilin.common.constants.Constants;
 import com.qilin.order.dto.AfterSaleRequest;
 import com.qilin.order.dto.ShipRequest;
 import com.qilin.order.feign.CouponFeignService;
+import com.qilin.order.feign.PaymentFeignService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,10 +30,13 @@ public class OrderLifecycleService {
 
     private final JdbcTemplate jdbc;
     private final CouponFeignService couponFeignService;
+    private final PaymentFeignService paymentFeignService;
 
-    public OrderLifecycleService(JdbcTemplate jdbc, CouponFeignService couponFeignService) {
+    public OrderLifecycleService(JdbcTemplate jdbc, CouponFeignService couponFeignService,
+                                 PaymentFeignService paymentFeignService) {
         this.jdbc = jdbc;
         this.couponFeignService = couponFeignService;
+        this.paymentFeignService = paymentFeignService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -183,6 +187,17 @@ public class OrderLifecycleService {
             throw new BizException(409, "售后单尚未审核通过");
         }
         String orderNo = String.valueOf(sale.get("order_no"));
+        Map<String, Object> order = order(orderNo);
+        if (blank((String) order.get("pay_no"))) {
+            throw new BizException(409, "订单缺少支付单号，无法退款");
+        }
+        JsonData refund = paymentFeignService.refund(
+                String.valueOf(order.get("pay_no")),
+                (BigDecimal) sale.get("refund_amount"),
+                afterSaleNo);
+        if (refund == null || refund.getCode() != Constants.BUSINESS_CODE_OK) {
+            throw new BizException(502, refund == null ? "支付服务无响应" : refund.getMsg());
+        }
         jdbc.update("UPDATE after_sale SET status=3, refund_time=NOW() WHERE id=? AND status=1", sale.get("id"));
         jdbc.update("""
                 UPDATE orders SET status=?, refunded_time=NOW(), update_time=NOW() WHERE order_no=?

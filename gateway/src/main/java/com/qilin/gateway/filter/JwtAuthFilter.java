@@ -57,7 +57,8 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             "/api/user/v1/login",
             "/api/user/v1/register",
             "/api/user/v1/email-code",
-            "/api/user/v1/password/reset"
+            "/api/user/v1/password/reset",
+            "/api/payment/v1/alipay/notify"
     );
 
     private final JwtVerifier jwtVerifier;

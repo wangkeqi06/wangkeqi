@@ -16,6 +16,8 @@ public class PaymentInterceptorConfig implements WebMvcConfigurer {
     public void addInterceptors(InterceptorRegistry registry) {
         registry.addInterceptor(new LoginInterceptor())
                 .addPathPatterns("/api/payment/v1/**")
-                .excludePathPatterns("/api/payment/v1/internal/**");
+                .excludePathPatterns(
+                        "/api/payment/v1/internal/**",
+                        "/api/payment/v1/alipay/notify");
     }
 }

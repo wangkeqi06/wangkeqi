@@ -18,6 +18,8 @@ spring:
       max-request-size: 6MB
 
 qilin:
+  payment:
+    channel: ${PAY_CHANNEL:MOCK}
   jwt:
     secret: ${JWT_SECRET:qilin-dev-jwt-secret-at-least-32-bytes-long}
     expire-days: 7

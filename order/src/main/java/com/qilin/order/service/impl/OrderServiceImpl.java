@@ -96,6 +96,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
     @Value("${qilin.payment.secret}")
     private String paySecret;
 
+    @Value("${qilin.payment.channel:MOCK}")
+    private String payChannel;
+
     @Override
     @Transactional(rollbackFor = Exception.class)
     public OrderVo create(OrderCreateDto dto) {
@@ -276,7 +279,7 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         dto.setSubject("商城订单 " + order.getOrderNo());
         dto.setUserId(order.getUserId());
         dto.setNotifyUrl(callbackUrl);
-        dto.setChannel("MOCK");
+        dto.setChannel(payChannel);
 
         JsonData response = paymentFeignService.create(dto);
         checkResult(response);

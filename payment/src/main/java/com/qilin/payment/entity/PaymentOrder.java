@@ -33,6 +33,14 @@ public class PaymentOrder extends Model<PaymentOrder> {
     private String channel;
     /** 0 待支付 1 已支付 2 已关闭 */
     private Integer status;
+    private Integer refundStatus;
+    private String refundNo;
+    private BigDecimal refundAmount;
+    private Date refundTime;
+    private String refundError;
+    private Integer reconcileCount;
+    private Date lastReconcileTime;
+    private String thirdTradeNo;
     /** 订单服务的回调地址 */
     private String notifyUrl;
     /** 回调状态：0 未通知 1 已通知成功 */

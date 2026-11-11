@@ -37,7 +37,15 @@ mybatis-plus:
 
 qilin:
   payment:
-    app-id: qilin-shop
+    app-id: ${PAYMENT_APP_ID:qilin-shop}
     secret: ${PAY_SECRET:dev-pay-secret-change-me}
-    channel: MOCK
+    channel: ${PAY_CHANNEL:MOCK}
+    mock-enabled: ${PAYMENT_MOCK_ENABLED:true}
     cashier-url: ${PAYMENT_CASHIER_URL:http://${ip}:8080/pay.html}
+    alipay-app-id: ${ALIPAY_APP_ID:}
+    alipay-gateway: ${ALIPAY_GATEWAY:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
+    alipay-private-key: ${ALIPAY_PRIVATE_KEY:}
+    alipay-public-key: ${ALIPAY_PUBLIC_KEY:}
+    alipay-notify-url: ${ALIPAY_NOTIFY_URL:}
+    alipay-return-url: ${ALIPAY_RETURN_URL:}
+    alipay-seller-id: ${ALIPAY_SELLER_ID:}

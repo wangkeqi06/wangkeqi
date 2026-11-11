@@ -23,10 +23,19 @@ public class PaymentProperties {
 
     /** 默认支付渠道：MOCK（模拟）或 ALIPAY（支付宝） */
     private String channel = "MOCK";
+    private boolean mockEnabled = true;
 
     /** 收银台页面地址（前端页面，由网关托管） */
     private String cashierUrl = "http://localhost:8080/pay.html";
 
     /** 回调失败后最多重试几次 */
     private int notifyMaxRetry = 5;
+
+    private String alipayAppId;
+    private String alipayGateway = "https://openapi-sandbox.dl.alipaydev.com/gateway.do";
+    private String alipayPrivateKey;
+    private String alipayPublicKey;
+    private String alipayNotifyUrl;
+    private String alipayReturnUrl;
+    private String alipaySellerId;
 }

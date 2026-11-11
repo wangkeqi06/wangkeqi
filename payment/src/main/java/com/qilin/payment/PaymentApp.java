@@ -8,6 +8,7 @@ import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.annotation.EnableScheduling;
 
 /**
  * 基础模拟支付服务，端口 9003。
@@ -15,6 +16,7 @@ import org.springframework.context.annotation.Import;
 @SpringBootApplication
 @MapperScan("com.qilin.payment.dao")
 @Import({RedisConfig.class, JwtProperties.class, JwtConfig.class, TokenStore.class})
+@EnableScheduling
 public class PaymentApp {
     public static void main(String[] args) {
         SpringApplication.run(PaymentApp.class, args);

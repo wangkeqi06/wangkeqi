@@ -1,6 +1,13 @@
 package com.qilin.payment.service.impl;
 
 import cn.hutool.core.util.StrUtil;
+import com.alipay.api.AlipayClient;
+import com.alipay.api.DefaultAlipayClient;
+import com.alipay.api.request.AlipayTradePagePayRequest;
+import com.alipay.api.request.AlipayTradeQueryRequest;
+import com.alipay.api.request.AlipayTradeRefundRequest;
+import com.alipay.api.response.AlipayTradeQueryResponse;
+import com.alipay.api.response.AlipayTradeRefundResponse;
 import com.alibaba.fastjson2.JSON;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
@@ -19,6 +26,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestTemplate;
 
@@ -43,6 +51,9 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
     @Autowired
     private RestTemplate restTemplate;
 
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
+
     @Override
     public PaymentOrder create(CreatePaymentRequest request) {
         if (request == null || StrUtil.isBlank(request.getOrderNo())
@@ -51,12 +62,27 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
             throw new BizException(BizCodeEnum.PAY_AMOUNT_ERROR);
         }
 
+        String requestedChannel = StrUtil.blankToDefault(request.getChannel(), properties.getChannel())
+                .toUpperCase();
+        if (!"MOCK".equals(requestedChannel) && !"ALIPAY".equals(requestedChannel)) {
+            throw new BizException(400, "不支持的支付渠道");
+        }
+        if ("MOCK".equals(requestedChannel) && !properties.isMockEnabled()) {
+            throw new BizException(403, "Mock 支付已在当前环境关闭");
+        }
+        if ("ALIPAY".equals(requestedChannel) && !alipayConfigured()) {
+            throw new BizException(503, "支付宝沙箱尚未配置，请设置 ALIPAY_APP_ID、ALIPAY_PRIVATE_KEY 和 ALIPAY_PUBLIC_KEY");
+        }
+
         PaymentOrder existing = getOne(new LambdaQueryWrapper<PaymentOrder>()
                 .eq(PaymentOrder::getOrderNo, request.getOrderNo())
                 .eq(PaymentOrder::getStatus, 0)
                 .orderByDesc(PaymentOrder::getId)
                 .last("limit 1"), false);
         if (existing != null) {
+            if (existing.getAmount().compareTo(request.getAmount()) != 0) {
+                throw new BizException(BizCodeEnum.PAY_AMOUNT_ERROR);
+            }
             return existing;
         }
 
@@ -67,11 +93,13 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
         order.setUserId(request.getUserId());
         order.setAmount(request.getAmount().setScale(2, RoundingMode.HALF_UP));
         order.setSubject(StrUtil.blankToDefault(request.getSubject(), "商城订单"));
-        order.setChannel("MOCK");
+        order.setChannel(requestedChannel);
         order.setStatus(0);
         order.setNotifyUrl(request.getNotifyUrl());
         order.setNotifyStatus(0);
         order.setNotifyCount(0);
+        order.setRefundStatus(0);
+        order.setReconcileCount(0);
         order.setCreateTime(new Date());
         order.setUpdateTime(new Date());
         save(order);
@@ -80,6 +108,9 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
 
     @Override
     public String buildPayUrl(PaymentOrder order) {
+        if ("ALIPAY".equals(order.getChannel())) {
+            return null;
+        }
         return properties.getCashierUrl() + "?payNo=" + order.getPayNo();
     }
 
@@ -101,6 +132,9 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
         PaymentOrder order = getByPayNo(payNo);
         if (order == null) {
             throw new BizException(BizCodeEnum.PAY_ORDER_NOT_EXIST);
+        }
+        if (!"MOCK".equals(order.getChannel())) {
+            throw new BizException(400, "真实支付渠道不能调用 Mock 确认接口");
         }
         if (order.getStatus() != null && order.getStatus() == 1) {
             notifyOrder(order);
@@ -182,6 +216,203 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
         } catch (Exception e) {
             log.warn("回调订单服务失败 orderNo={}", order.getOrderNo(), e);
             return false;
+        }
+    }
+
+    @Override
+    public String checkoutHtml(PaymentOrder order) {
+        if (order == null || !"ALIPAY".equals(order.getChannel())) {
+            return null;
+        }
+        if (!alipayConfigured()) {
+            throw new BizException(503, "支付宝沙箱尚未配置");
+        }
+        try {
+            AlipayTradePagePayRequest request = new AlipayTradePagePayRequest();
+            request.setNotifyUrl(StrUtil.blankToDefault(
+                    properties.getAlipayNotifyUrl(), properties.getCashierUrl()));
+            request.setReturnUrl(properties.getAlipayReturnUrl());
+            Map<String, Object> biz = new LinkedHashMap<>();
+            biz.put("out_trade_no", order.getPayNo());
+            biz.put("total_amount", order.getAmount().toPlainString());
+            biz.put("subject", order.getSubject());
+            biz.put("product_code", "FAST_INSTANT_TRADE_PAY");
+            request.setBizContent(JSON.toJSONString(biz));
+            var response = alipayClient().pageExecute(request);
+            if (!response.isSuccess() || StrUtil.isBlank(response.getBody())) {
+                throw new BizException(502, "支付宝下单失败: "
+                        + StrUtil.blankToDefault(response.getSubMsg(), response.getMsg()));
+            }
+            return response.getBody();
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            log.error("创建支付宝页面支付失败 payNo={}", order.getPayNo(), e);
+            throw new BizException(502, "支付宝下单失败，请检查沙箱配置");
+        }
+    }
+
+    @Override
+    public PaymentOrder confirmAlipay(String payNo, String thirdTradeNo, BigDecimal paidAmount) {
+        PaymentOrder order = getByPayNo(payNo);
+        if (order == null || !"ALIPAY".equals(order.getChannel())) {
+            throw new BizException(BizCodeEnum.PAY_ORDER_NOT_EXIST);
+        }
+        if (paidAmount == null || order.getAmount().compareTo(paidAmount.setScale(2, RoundingMode.HALF_UP)) != 0) {
+            throw new BizException(BizCodeEnum.PAY_AMOUNT_ERROR);
+        }
+        if (order.getStatus() != null && order.getStatus() == 1) {
+            notifyOrder(order);
+            return order;
+        }
+        if (order.getStatus() == null || order.getStatus() != 0) {
+            throw new BizException(BizCodeEnum.PAY_STATUS_ERROR);
+        }
+        boolean updated = update(new LambdaUpdateWrapper<PaymentOrder>()
+                .eq(PaymentOrder::getId, order.getId())
+                .eq(PaymentOrder::getStatus, 0)
+                .set(PaymentOrder::getStatus, 1)
+                .set(PaymentOrder::getThirdTradeNo, thirdTradeNo)
+                .set(PaymentOrder::getPayTime, new Date())
+                .set(PaymentOrder::getUpdateTime, new Date()));
+        if (!updated) {
+            PaymentOrder current = getByPayNo(payNo);
+            if (current != null && current.getStatus() == 1) {
+                notifyOrder(current);
+                return current;
+            }
+            throw new BizException(BizCodeEnum.PAY_STATUS_ERROR);
+        }
+        order.setStatus(1);
+        order.setThirdTradeNo(thirdTradeNo);
+        order.setPayTime(new Date());
+        notifyOrder(order);
+        return order;
+    }
+
+    @Override
+    public Map<String, Object> queryRemote(String payNo) {
+        PaymentOrder order = getByPayNo(payNo);
+        if (order == null) {
+            throw new BizException(BizCodeEnum.PAY_ORDER_NOT_EXIST);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("payNo", order.getPayNo());
+        result.put("channel", order.getChannel());
+        result.put("localStatus", order.getStatus());
+        if (!"ALIPAY".equals(order.getChannel())) {
+            result.put("remoteStatus", "MOCK");
+            return result;
+        }
+        if (!alipayConfigured()) {
+            throw new BizException(503, "支付宝沙箱尚未配置，无法主动查询");
+        }
+        try {
+            AlipayTradeQueryRequest request = new AlipayTradeQueryRequest();
+            request.setBizContent(JSON.toJSONString(Map.of("out_trade_no", order.getPayNo())));
+            AlipayTradeQueryResponse response = alipayClient().execute(request);
+            result.put("remoteStatus", response.getTradeStatus());
+            result.put("thirdTradeNo", response.getTradeNo());
+            if (response.isSuccess()
+                    && ("TRADE_SUCCESS".equals(response.getTradeStatus())
+                    || "TRADE_FINISHED".equals(response.getTradeStatus()))) {
+                PaymentOrder confirmed = confirmAlipay(order.getPayNo(), response.getTradeNo(),
+                        new BigDecimal(response.getTotalAmount()));
+                result.put("localStatus", confirmed.getStatus());
+            }
+            order.setReconcileCount((order.getReconcileCount() == null ? 0 : order.getReconcileCount()) + 1);
+            order.setLastReconcileTime(new Date());
+            updateById(order);
+            recordReconcile(order, response.getTradeStatus(), response.getSubMsg());
+            return result;
+        } catch (Exception e) {
+            recordReconcile(order, null, e.getMessage());
+            throw new BizException(502, "支付宝主动查询失败");
+        }
+    }
+
+    @Override
+    public PaymentOrder refund(String payNo, BigDecimal amount, String refundNo) {
+        PaymentOrder order = getByPayNo(payNo);
+        if (order == null) {
+            throw new BizException(BizCodeEnum.PAY_ORDER_NOT_EXIST);
+        }
+        if (order.getStatus() == null || order.getStatus() != 1) {
+            throw new BizException(BizCodeEnum.PAY_STATUS_ERROR);
+        }
+        BigDecimal refund = amount == null ? BigDecimal.ZERO : amount.setScale(2, RoundingMode.HALF_UP);
+        if (refund.compareTo(BigDecimal.ZERO) <= 0 || refund.compareTo(order.getAmount()) > 0) {
+            throw new BizException(BizCodeEnum.PAY_AMOUNT_ERROR);
+        }
+        if (order.getRefundStatus() != null && order.getRefundStatus() == 1) {
+            if (order.getRefundAmount() != null && order.getRefundAmount().compareTo(refund) == 0) {
+                return order;
+            }
+            throw new BizException(409, "该支付单已退款");
+        }
+        String requestNo = StrUtil.blankToDefault(refundNo,
+                "RF" + order.getPayNo() + System.currentTimeMillis());
+        if ("ALIPAY".equals(order.getChannel())) {
+            if (!alipayConfigured()) {
+                throw new BizException(503, "支付宝沙箱尚未配置，无法退款");
+            }
+            try {
+                AlipayTradeRefundRequest request = new AlipayTradeRefundRequest();
+                Map<String, Object> biz = new LinkedHashMap<>();
+                biz.put("out_trade_no", order.getPayNo());
+                biz.put("refund_amount", refund.toPlainString());
+                biz.put("out_request_no", requestNo);
+                request.setBizContent(JSON.toJSONString(biz));
+                AlipayTradeRefundResponse response = alipayClient().execute(request);
+                if (!response.isSuccess()) {
+                    order.setRefundError(StrUtil.maxLength(response.getSubMsg(), 500));
+                    updateById(order);
+                    throw new BizException(502, "支付宝退款失败: "
+                            + StrUtil.blankToDefault(response.getSubMsg(), response.getMsg()));
+                }
+            } catch (BizException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new BizException(502, "支付宝退款失败");
+            }
+        }
+        order.setRefundStatus(1);
+        order.setRefundNo(requestNo);
+        order.setRefundAmount(refund);
+        order.setRefundTime(new Date());
+        order.setRefundError(null);
+        order.setUpdateTime(new Date());
+        updateById(order);
+        return order;
+    }
+
+    private boolean alipayConfigured() {
+        return !StrUtil.isBlank(properties.getAlipayAppId())
+                && !StrUtil.isBlank(properties.getAlipayPrivateKey())
+                && !StrUtil.isBlank(properties.getAlipayPublicKey())
+                && !StrUtil.isBlank(properties.getAlipayGateway());
+    }
+
+    private AlipayClient alipayClient() {
+        return new DefaultAlipayClient(
+                properties.getAlipayGateway(),
+                properties.getAlipayAppId(),
+                properties.getAlipayPrivateKey(),
+                "json",
+                "UTF-8",
+                properties.getAlipayPublicKey(),
+                "RSA2");
+    }
+
+    private void recordReconcile(PaymentOrder order, String remoteStatus, String result) {
+        try {
+            jdbcTemplate.update("""
+                    INSERT INTO payment_reconcile_log(pay_no, channel, local_status, remote_status, result)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, order.getPayNo(), order.getChannel(), order.getStatus(),
+                    StrUtil.maxLength(remoteStatus, 32), StrUtil.maxLength(result, 255));
+        } catch (Exception e) {
+            log.warn("支付对账日志写入失败 payNo={}", order.getPayNo());
         }
     }
 }
