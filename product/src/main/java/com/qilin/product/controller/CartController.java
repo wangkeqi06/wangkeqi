@@ -62,6 +62,12 @@ public class CartController {
         return JsonData.ok();
     }
 
+    @PutMapping("/checked/all")
+    public JsonData updateCheckedAll(@RequestParam(defaultValue = "true") Boolean checked) {
+        cartService.updateCheckedAll(checked);
+        return JsonData.ok();
+    }
+
     /**
      * 删除一件商品
      */

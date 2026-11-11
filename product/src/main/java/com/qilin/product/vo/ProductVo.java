@@ -15,6 +15,8 @@ public class ProductVo {
 
     private Long id;
     private Long categoryId;
+    private Long brandId;
+    private String brandName;
     private String name;
     private String subtitle;
     private String mainImg;

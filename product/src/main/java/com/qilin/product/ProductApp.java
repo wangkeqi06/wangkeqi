@@ -9,6 +9,7 @@ import com.qilin.common.utils.TokenStore;
 import org.mybatis.spring.annotation.MapperScan;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.cloud.openfeign.EnableFeignClients;
 import org.springframework.context.annotation.Import;
 
 /**
@@ -25,6 +26,7 @@ import org.springframework.context.annotation.Import;
  * 购物车需要登录，这个拦截只挂在 /api/product/v1/cart/** 上，见 CartInterceptorConfig。
  */
 @SpringBootApplication
+@EnableFeignClients
 @MapperScan("com.qilin.product.dao")
 @Import({CacheConfig.class, RedisConfig.class, JwtProperties.class, JwtConfig.class,
         AdminInterceptorConfig.class, TokenStore.class})

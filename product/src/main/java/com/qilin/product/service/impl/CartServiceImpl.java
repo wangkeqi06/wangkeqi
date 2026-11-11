@@ -88,6 +88,7 @@ public class CartServiceImpl implements CartService {
             item.setSkuId(sku.getId());
             item.setChecked(true);
             item.setInvalid(false);
+            item.setSnapshotPrice(sku.getPrice());
             item.setAddTime(new Date());
         }
         //商品信息随时可能变，每次加入都刷新一遍快照
@@ -149,8 +150,14 @@ public class CartServiceImpl implements CartService {
                 item.setName(product.getName());
                 item.setMainImg(product.getMainImg());
                 if (sku != null) {
+                    BigDecimal before = item.getSnapshotPrice() == null ? item.getPrice() : item.getSnapshotPrice();
+                    item.setSnapshotPrice(before);
                     item.setPrice(sku.getPrice());
                     item.setStock(sku.getStock());
+                    item.setPriceChanged(before != null && sku.getPrice() != null
+                            && before.compareTo(sku.getPrice()) != 0);
+                    item.setStockEnough(sku.getStock() != null
+                            && item.getNum() != null && item.getNum() <= sku.getStock());
                 }
                 item.setInvalid(product.getStatus() == null
                         || product.getStatus() != Constants.ProductStateEnum.ON_SALE.getIndex()
@@ -214,6 +221,7 @@ public class CartServiceImpl implements CartService {
         }
         item.setNum(num);
         item.setStock(sku.getStock());
+        item.setStockEnough(sku.getStock() == null || num <= sku.getStock());
         redisTemplate.opsForHash().put(key, field, item);
     }
 
@@ -233,6 +241,20 @@ public class CartServiceImpl implements CartService {
         }
         item.setChecked(checked == null || checked);
         redisTemplate.opsForHash().put(key, field, item);
+    }
+
+    @Override
+    public void updateCheckedAll(Boolean checked) {
+        String key = cartKey();
+        Map<Object, Object> entries = redisTemplate.opsForHash().entries(key);
+        boolean value = checked == null || checked;
+        for (Map.Entry<Object, Object> entry : entries.entrySet()) {
+            CartItem item = toCartItem(entry.getValue());
+            if (item != null) {
+                item.setChecked(value);
+                redisTemplate.opsForHash().put(key, String.valueOf(entry.getKey()), item);
+            }
+        }
     }
 
     /**

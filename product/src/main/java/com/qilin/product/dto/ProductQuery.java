@@ -16,12 +16,14 @@ public class ProductQuery {
     private Integer pageSize = 10;
     //分类id
     private Long categoryId;
+    private Long brandId;
+    private Boolean inStock;
     //关键字,匹配商品名称
     private String keyword;
     //价格区间
     private BigDecimal minPrice;
     private BigDecimal maxPrice;
-    //排序: price_asc / price_desc / sales_desc,不传按创建时间倒序
+    //排序: price_asc / price_desc / sales_desc / newest，不传按创建时间倒序
     private String sort;
     //状态,只有后台列表用
     private Integer status;

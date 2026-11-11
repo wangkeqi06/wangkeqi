@@ -29,8 +29,11 @@ public class CartItem {
     private String mainImg;
     //加入购物车时的价格
     private BigDecimal price;
+    private BigDecimal snapshotPrice;
+    private Boolean priceChanged;
     //加入时的库存,用于前端提示
     private Integer stock;
+    private Boolean stockEnough;
     //购买数量
     private Integer num;
     //是否勾选

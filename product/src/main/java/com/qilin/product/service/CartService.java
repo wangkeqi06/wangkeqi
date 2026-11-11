@@ -27,6 +27,8 @@ public interface CartService {
      */
     void updateChecked(String itemKey, Boolean checked);
 
+    void updateCheckedAll(Boolean checked);
+
     /**
      * 删除一件商品
      */

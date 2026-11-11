@@ -15,6 +15,7 @@ public class ProductDto {
     //修改时必传
     private Long id;
     private Long categoryId;
+    private Long brandId;
     private String name;
     private String subtitle;
     private String mainImg;

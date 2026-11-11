@@ -6,6 +6,7 @@
     <resultMap type="com.qilin.product.entity.Product" id="ProductMap">
         <result property="id" column="id" jdbcType="BIGINT"/>
         <result property="categoryId" column="category_id" jdbcType="BIGINT"/>
+        <result property="brandId" column="brand_id" jdbcType="BIGINT"/>
         <result property="name" column="name" jdbcType="VARCHAR"/>
         <result property="subtitle" column="subtitle" jdbcType="VARCHAR"/>
         <result property="mainImg" column="main_img" jdbcType="VARCHAR"/>

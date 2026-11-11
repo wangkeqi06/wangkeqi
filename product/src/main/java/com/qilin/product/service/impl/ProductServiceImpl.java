@@ -104,6 +104,8 @@ public class ProductServiceImpl extends ServiceImpl<ProductDao, Product> impleme
                 wrapper.in(Product::getCategoryId, categoryIds);
             }
         }
+        wrapper.eq(query.getBrandId() != null, Product::getBrandId, query.getBrandId());
+        wrapper.gt(Boolean.TRUE.equals(query.getInStock()), Product::getStock, 0);
         wrapper.like(StrUtil.isNotBlank(query.getKeyword()), Product::getName, query.getKeyword());
         wrapper.ge(query.getMinPrice() != null, Product::getPrice, query.getMinPrice());
         wrapper.le(query.getMaxPrice() != null, Product::getPrice, query.getMaxPrice());

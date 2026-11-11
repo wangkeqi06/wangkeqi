@@ -18,6 +18,7 @@ public class Product extends Model<Product> {
     private Long id;
     //所属分类id
     private Long categoryId;
+    private Long brandId;
     //商品名称
     private String name;
     //卖点/副标题

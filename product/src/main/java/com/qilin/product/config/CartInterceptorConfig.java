@@ -22,6 +22,6 @@ public class CartInterceptorConfig implements WebMvcConfigurer {
                         "/api/product/v1/cart/**",
                         "/api/product/v1/favorites/**",
                         "/api/product/v1/history/**",
-                        "/api/product/v1/reviews");
+                        "/api/product/v1/reviews/create");
     }
 }
