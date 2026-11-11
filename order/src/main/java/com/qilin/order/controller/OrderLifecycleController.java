@@ -5,7 +5,9 @@ import com.qilin.common.utils.JsonData;
 import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.order.dto.AfterSaleRequest;
 import com.qilin.order.dto.ShipRequest;
+import com.qilin.order.dto.SeckillOrderDto;
 import com.qilin.order.service.OrderLifecycleService;
+import com.qilin.order.service.SeckillOrderService;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -21,9 +23,12 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrderLifecycleController {
 
     private final OrderLifecycleService lifecycleService;
+    private final SeckillOrderService seckillOrderService;
 
-    public OrderLifecycleController(OrderLifecycleService lifecycleService) {
+    public OrderLifecycleController(OrderLifecycleService lifecycleService,
+                                    SeckillOrderService seckillOrderService) {
         this.lifecycleService = lifecycleService;
+        this.seckillOrderService = seckillOrderService;
     }
 
     @GetMapping("/logistics/{orderNo}")
@@ -87,6 +92,11 @@ public class OrderLifecycleController {
                                       @RequestParam Long productId) {
         lifecycleService.verifyReviewEligibility(orderNo, productId, userId);
         return JsonData.ok(true);
+    }
+
+    @PostMapping("/internal/seckill/create")
+    public JsonData createSeckillOrder(@RequestBody SeckillOrderDto request) {
+        return JsonData.ok(seckillOrderService.create(request));
     }
 
     private Long userId() {

@@ -36,6 +36,7 @@ public class Order extends Model<Order> {
     //实付金额
     private BigDecimal payAmount;
     private Long couponRecordId;
+    private Long activityId;
     //状态: 0待支付 1已支付 2已取消 3已完成
     private Integer status;
     //支付方式

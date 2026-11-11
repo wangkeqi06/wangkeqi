@@ -29,6 +29,7 @@ import com.qilin.order.feign.PaymentFeignService;
 import com.qilin.order.feign.ProductFeignService;
 import com.qilin.order.feign.UserFeignService;
 import com.qilin.order.feign.CouponFeignService;
+import com.qilin.order.feign.SeckillFeignService;
 import com.qilin.order.service.OrderService;
 import com.qilin.order.vo.OrderItemVo;
 import com.qilin.order.vo.OrderVo;
@@ -77,6 +78,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
 
     @Autowired
     private CouponFeignService couponFeignService;
+
+    @Autowired
+    private SeckillFeignService seckillFeignService;
 
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
@@ -394,6 +398,14 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
                 new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, order.getId()));
         rollbackStock(items);
         releaseCoupon(order);
+        if (order.getActivityId() != null) {
+            try {
+                checkResult(seckillFeignService.releaseOrder(order.getOrderNo()));
+            } catch (Exception e) {
+                recordCompensation(order.getOrderNo(), "SEC_RELEASE",
+                        "sec-release:" + order.getOrderNo(), e.getMessage());
+            }
+        }
         jdbcTemplate.update("""
                 INSERT INTO order_status_history(order_no, from_status, to_status, operator_id, reason)
                 VALUES (?, ?, ?, NULL, '订单取消或超时')

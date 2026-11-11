@@ -9,6 +9,7 @@ import com.qilin.order.dto.AfterSaleRequest;
 import com.qilin.order.dto.ShipRequest;
 import com.qilin.order.feign.CouponFeignService;
 import com.qilin.order.feign.PaymentFeignService;
+import com.qilin.order.feign.SeckillFeignService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,12 +32,15 @@ public class OrderLifecycleService {
     private final JdbcTemplate jdbc;
     private final CouponFeignService couponFeignService;
     private final PaymentFeignService paymentFeignService;
+    private final SeckillFeignService seckillFeignService;
 
     public OrderLifecycleService(JdbcTemplate jdbc, CouponFeignService couponFeignService,
-                                 PaymentFeignService paymentFeignService) {
+                                 PaymentFeignService paymentFeignService,
+                                 SeckillFeignService seckillFeignService) {
         this.jdbc = jdbc;
         this.couponFeignService = couponFeignService;
         this.paymentFeignService = paymentFeignService;
+        this.seckillFeignService = seckillFeignService;
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -253,6 +257,8 @@ public class OrderLifecycleService {
                     requireSuccess(couponFeignService.use(orderNo));
                 } else if ("RELEASE".equals(action)) {
                     requireSuccess(couponFeignService.release(orderNo));
+                } else if ("SEC_RELEASE".equals(action)) {
+                    requireSuccess(seckillFeignService.releaseOrder(orderNo));
                 }
                 jdbc.update("UPDATE order_compensation_task SET status=1 WHERE id=?", task.get("id"));
                 completed += 1;
