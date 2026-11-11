@@ -44,6 +44,18 @@ public class CouponService {
                 """);
     }
 
+    public List<Map<String, Object>> allTemplates() {
+        return jdbc.queryForList("""
+                SELECT id, name, type, threshold_amount AS thresholdAmount,
+                       discount_amount AS discountAmount, discount_rate AS discountRate,
+                       scope_type AS scopeType, start_time AS startTime, end_time AS endTime,
+                       total_quantity AS totalQuantity, claimed_quantity AS claimedQuantity,
+                       per_user_limit AS perUserLimit, status, create_time AS createTime
+                FROM coupon_template
+                ORDER BY id DESC LIMIT 200
+                """);
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public Long claim(Long couponId, Long userId) {
         Map<String, Object> coupon = oneForUpdate(

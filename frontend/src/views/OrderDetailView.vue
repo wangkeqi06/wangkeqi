@@ -8,6 +8,8 @@ const route = useRoute()
 const order = ref<any>(null)
 const logistics = ref<any>(null)
 const error = ref('')
+const notice = ref('')
+const review = ref({ orderNo: '', productId: 0, rating: 5, content: '' })
 
 async function load() {
   try {
@@ -19,10 +21,33 @@ async function load() {
 }
 
 onMounted(load)
+
+function chooseReview(item: any) {
+  review.value = {
+    orderNo: order.value.orderNo,
+    productId: item.productId,
+    rating: 5,
+    content: ''
+  }
+}
+
+async function submitReview() {
+  error.value = ''
+  try {
+    await http.post('/product/v1/reviews/create', {
+      ...review.value,
+      images: []
+    })
+    notice.value = '评价已提交'
+  } catch (e) {
+    error.value = errorMessage(e)
+  }
+}
 </script>
 
 <template>
   <p v-if="error" class="error-banner">{{ error }}</p>
+  <p v-if="notice" class="success-banner">{{ notice }}</p>
   <div v-else-if="!order" class="loading">正在加载订单…</div>
   <template v-else>
     <div class="page-heading">
@@ -39,9 +64,20 @@ onMounted(load)
           <h2>商品快照</h2>
           <article v-for="item in order.items" :key="`${item.productId}-${item.skuId}`" class="cart-item">
             <img :src="item.productImg || '/qilin-placeholder.svg'" alt="" />
-            <div><h3>{{ item.productName }}</h3><p>{{ item.skuSpecs }} × {{ item.num }}</p></div>
+            <div>
+              <h3>{{ item.productName }}</h3><p>{{ item.skuSpecs }} × {{ item.num }}</p>
+              <button v-if="order.status === 3" class="ghost-button small" @click="chooseReview(item)">评价商品</button>
+            </div>
             <strong>{{ money(item.totalPrice) }}</strong>
           </article>
+        </section>
+        <section v-if="review.productId" class="panel">
+          <h2>评价商品</h2>
+          <form class="form-grid" @submit.prevent="submitReview">
+            <label class="field"><span>评分</span><select v-model="review.rating"><option v-for="n in 5" :key="n" :value="n">{{ n }} 星</option></select></label>
+            <label class="field full"><span>评价内容</span><textarea v-model="review.content" minlength="2" maxlength="1000" rows="4" required></textarea></label>
+            <button class="primary-button">提交评价</button>
+          </form>
         </section>
         <section class="panel">
           <h2>物流轨迹</h2>

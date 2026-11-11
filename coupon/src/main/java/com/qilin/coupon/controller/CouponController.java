@@ -76,6 +76,12 @@ public class CouponController {
     }
 
     @AdminOnly
+    @GetMapping("/admin/templates")
+    public JsonData templates() {
+        return JsonData.ok(couponService.allTemplates());
+    }
+
+    @AdminOnly
     @PostMapping("/admin/create")
     public JsonData create(@RequestBody CouponCreateRequest request) {
         return JsonData.ok(couponService.create(request, userId()));

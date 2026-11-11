@@ -49,7 +49,7 @@ async function loadAll() {
       http.get('/product/v1/page', { params: { pageNum: 1, pageSize: 100 } }),
       http.get('/order/v1/admin/page', { params: { pageNum: 1, pageSize: 100 } }),
       http.get('/order/v1/admin/after-sales'),
-      http.get('/coupon/v1/center'),
+      http.get('/coupon/v1/admin/templates'),
       http.get('/seckill/v1/activities'),
       http.get('/product/v1/category/tree'),
       http.get('/product/v1/brands'),
@@ -189,6 +189,7 @@ async function createCoupon() {
 async function publishCoupon(id: number) {
   await http.put(`/coupon/v1/admin/${id}/publish`, null, { params: { enabled: true } })
   notice.value = '优惠券已发布'
+  await loadAll()
 }
 
 async function createSeckill() {
@@ -301,8 +302,8 @@ onMounted(loadAll)
       <label class="field"><span>结束时间</span><input v-model="couponForm.endTime" type="datetime-local" required /></label>
       <button class="primary-button">创建优惠券</button>
     </form></section>
-    <section class="panel"><h2>已发布优惠券</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>名称</th><th>类型</th><th>剩余</th><th>结束时间</th><th>操作</th></tr></thead><tbody>
-      <tr v-for="item in coupons" :key="item.id"><td>{{ item.name }}</td><td>{{ item.type }}</td><td>{{ item.remaining }}</td><td>{{ dateTime(item.endTime) }}</td><td>已发布</td></tr>
+    <section class="panel"><h2>优惠券模板</h2><div class="table-wrap"><table class="data-table"><thead><tr><th>名称</th><th>类型</th><th>已领/总量</th><th>结束时间</th><th>状态</th><th>操作</th></tr></thead><tbody>
+      <tr v-for="item in coupons" :key="item.id"><td>{{ item.name }}</td><td>{{ item.type }}</td><td>{{ item.claimedQuantity }}/{{ item.totalQuantity }}</td><td>{{ dateTime(item.endTime) }}</td><td>{{ item.status ? '已发布' : '待发布' }}</td><td><button v-if="!item.status" class="primary-button small" @click="publishCoupon(item.id)">发布</button><span v-else>已发布</span></td></tr>
     </tbody></table></div></section>
   </template>
 
