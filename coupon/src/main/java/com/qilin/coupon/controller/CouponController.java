@@ -65,6 +65,16 @@ public class CouponController {
         return JsonData.ok(couponService.release(orderNo));
     }
 
+    @GetMapping("/internal/ai/center")
+    public JsonData aiCenter() {
+        return JsonData.ok(couponService.center());
+    }
+
+    @GetMapping("/internal/ai/mine")
+    public JsonData aiMine(@RequestParam Long userId) {
+        return JsonData.ok(couponService.myCoupons(userId));
+    }
+
     @AdminOnly
     @PostMapping("/admin/create")
     public JsonData create(@RequestBody CouponCreateRequest request) {
