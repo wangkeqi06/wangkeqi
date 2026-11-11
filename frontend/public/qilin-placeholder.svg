@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 600" role="img" aria-label="商品图片暂缺">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#eee7dc"/><stop offset="1" stop-color="#d8cbb8"/>
+    </linearGradient>
+  </defs>
+  <rect width="600" height="600" fill="url(#g)"/>
+  <circle cx="300" cy="260" r="100" fill="none" stroke="#8a806e" stroke-width="4" opacity=".55"/>
+  <path d="M250 300c30-64 69-82 105-72-35 11-56 34-63 70 32-24 63-27 93-12-45 12-73 34-84 69" fill="none" stroke="#1f3733" stroke-width="14" stroke-linecap="round"/>
+  <text x="300" y="445" text-anchor="middle" fill="#615b50" font-size="28" font-family="serif" letter-spacing="8">QILIN SHOP</text>
+</svg>

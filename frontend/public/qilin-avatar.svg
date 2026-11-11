@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="麒麟会员">
+  <rect width="64" height="64" rx="32" fill="#d9cbb7"/>
+  <path d="M18 24c7 1 12 6 14 14 2-8 7-13 14-14-2 12-6 21-14 25-8-4-12-13-14-25Z" fill="#1f3733"/>
+  <circle cx="25" cy="26" r="2" fill="#f4f1eb"/><circle cx="39" cy="26" r="2" fill="#f4f1eb"/>
+</svg>
