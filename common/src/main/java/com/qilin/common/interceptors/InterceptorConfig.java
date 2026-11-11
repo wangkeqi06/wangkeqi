@@ -41,7 +41,9 @@ public class InterceptorConfig implements WebMvcConfigurer {
                         "/api/user/v1/email-code",
                         "/api/user/v1/password/reset",
                         "/api/user/v1/internal/**",
+                        "/api/user/v1/address/internal/**",
                         "/api/product/v1/internal/**",
+                        "/api/order/v1/internal/**",
                         "/api/order/v1/pay/notify/**",
                         "/api/payment/v1/**",
                         "/error"

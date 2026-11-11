@@ -214,6 +214,11 @@ async function offlineSeckill(id: number) {
 }
 
 onMounted(loadAll)
+
+async function selectTab(nextTab: typeof tab.value) {
+  tab.value = nextTab
+  await loadAll()
+}
 </script>
 
 <template>
@@ -223,7 +228,7 @@ onMounted(loadAll)
   </div>
   <p v-if="error" class="error-banner">{{ error }}</p>
   <p v-if="notice" class="success-banner">{{ notice }}</p>
-  <div class="tabs"><button v-for="item in tabs" :key="item" :class="{ active: tab === item }" @click="tab = item">{{ item }}</button></div>
+  <div class="tabs"><button v-for="item in tabs" :key="item" :class="{ active: tab === item }" @click="selectTab(item)">{{ item }}</button></div>
 
   <template v-if="tab === '概览'">
     <div class="admin-grid">

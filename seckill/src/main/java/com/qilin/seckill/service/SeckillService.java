@@ -24,6 +24,7 @@ import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -126,7 +127,7 @@ public class SeckillService {
         Map<String, Object> activity = rawActivity(activityId);
         int stock = number(activity.get("available_stock"));
         long ttl = Math.max(3600, Duration.between(LocalDateTime.now(),
-                ((Timestamp) activity.get("end_time")).toLocalDateTime()).toSeconds() + 86_400);
+                localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
         redis.opsForValue().set(STOCK_PREFIX + activityId, String.valueOf(stock), Duration.ofSeconds(ttl));
         redis.delete(USER_PREFIX + activityId);
         jdbc.update("UPDATE seckill_activity SET status=1 WHERE id=? AND status IN (0,1,4)", activityId);
@@ -152,10 +153,10 @@ public class SeckillService {
         if (number(activity.get("status")) != 1 && number(activity.get("status")) != 2) {
             throw new BizException(409, "秒杀活动尚未开始或已下架");
         }
-        if (now.isBefore(((Timestamp) activity.get("start_time")).toLocalDateTime())) {
+        if (now.isBefore(localDateTime(activity.get("start_time")))) {
             throw new BizException(409, "秒杀活动尚未开始");
         }
-        if (!now.isBefore(((Timestamp) activity.get("end_time")).toLocalDateTime())) {
+        if (!now.isBefore(localDateTime(activity.get("end_time")))) {
             throw new BizException(409, "秒杀活动已结束");
         }
 
@@ -177,7 +178,7 @@ public class SeckillService {
 
         ensurePreheated(activity);
         long ttl = Math.max(3600, Duration.between(now,
-                ((Timestamp) activity.get("end_time")).toLocalDateTime()).toSeconds() + 86_400);
+                localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
         Long result = redis.execute(new DefaultRedisScript<>(RESERVE_LUA, Long.class),
                 List.of(STOCK_PREFIX + activityId, USER_PREFIX + activityId),
                 String.valueOf(ttl), String.valueOf(number(activity.get("per_user_limit"))));
@@ -381,5 +382,18 @@ public class SeckillService {
 
     private int number(Object value) {
         return value instanceof Number number ? number.intValue() : Integer.parseInt(String.valueOf(value));
+    }
+
+    private LocalDateTime localDateTime(Object value) {
+        if (value instanceof LocalDateTime dateTime) {
+            return dateTime;
+        }
+        if (value instanceof Timestamp timestamp) {
+            return timestamp.toLocalDateTime();
+        }
+        if (value instanceof java.util.Date date) {
+            return LocalDateTime.ofInstant(date.toInstant(), ZoneId.systemDefault());
+        }
+        return LocalDateTime.parse(String.valueOf(value).replace(' ', 'T'));
     }
 }

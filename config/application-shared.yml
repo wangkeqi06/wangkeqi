@@ -4,12 +4,15 @@
 ip: ${SHOP_IP:127.0.0.1}
 
 spring:
+  data:
+    redis:
+      username: ${REDIS_USERNAME:}
   cloud:
     nacos:
       discovery:
         enabled: ${NACOS_ENABLED:false}
         server-addr: ${NACOS_ADDR:192.168.160.128:8848}
-        username: ${NACOS_USERNAME:nacos}
+        username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
         namespace: ${NACOS_NAMESPACE:}
   servlet:

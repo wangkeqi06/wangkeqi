@@ -19,12 +19,13 @@
 自动验证结果：
 
 - `mvn.cmd clean verify`：10 个 Reactor 项目全部成功。
-- Java 测试：24 个通过，2 个 Testcontainers 测试因本机无 Docker 跳过；Redis 并发测试在认证不可用时明确跳过。
+- Java 测试：27 个通过，2 个 Testcontainers 迁移测试因本机无 Docker 跳过；Redis 认证和秒杀并发测试已真实执行。
 - `npm.cmd run build`：TypeScript 检查与 Vite 生产构建通过。
 - `npm.cmd run test`：2 个 Vitest 用例通过。
-- `npm.cmd run test:e2e`：1 个 Edge/Playwright 首页渲染烟测通过。
+- `npm.cmd run test:e2e`：2 个 Edge/Playwright 用例通过，包含首页烟测和完整业务链路。
+- `npm.cmd audit --audit-level=high`：无 high/critical 依赖漏洞；开发依赖链仍有 4 个 moderate 告警，目前无非破坏性上游修复。
 
-尚未完成真实业务端到端，原因是外部中间件拒绝了本地配置中的 MySQL 和 Redis 凭据。详见“外部阻塞项”。因此本次不声称完成注册到退款的完整浏览器验收。
+已完成真实浏览器端到端验收：管理员登录、客户注册与邮箱验证码、客户登录、头像上传、地址、优惠券创建/发布/领取、商品搜索/收藏/购物车、结算、Mock 支付、管理员发货、确认收货、商品评价、售后申请/审核、支付退款、通知中心、AI SSE 流式回复，以及 RabbitMQ 秒杀异步建单。管理员与客户 API 会话使用独立 Cookie 容器，避免测试凭据串号。
 
 ## 架构
 
@@ -126,7 +127,7 @@ Get-Content config/.env | ForEach-Object {
 
 ```text
 INFRA_HOST MYSQL_HOST MYSQL_PORT MYSQL_USERNAME MYSQL_PASSWORD
-REDIS_HOST REDIS_PORT REDIS_PASSWORD
+REDIS_HOST REDIS_PORT REDIS_USERNAME REDIS_PASSWORD
 NACOS_ADDR NACOS_USERNAME NACOS_PASSWORD NACOS_NAMESPACE
 MINIO_ENDPOINT MINIO_PUBLIC_ENDPOINT MINIO_ACCESS_KEY MINIO_SECRET_KEY
 RABBITMQ_HOST RABBITMQ_PORT RABBITMQ_USERNAME RABBITMQ_PASSWORD
@@ -134,13 +135,16 @@ JWT_SECRET INTERNAL_TOKEN PAY_SECRET
 MAIL_HOST MAIL_PORT MAIL_USERNAME MAIL_PASSWORD MOCK_MAIL
 ALIPAY_APP_ID ALIPAY_PRIVATE_KEY ALIPAY_PUBLIC_KEY ALIPAY_NOTIFY_URL
 AI_PROVIDER AI_BASE_URL AI_API_KEY AI_CHAT_MODEL AI_EMBEDDING_MODEL
+CORS_ALLOWED_ORIGINS SHOP_ADMIN_EMAIL SHOP_ADMIN_PASSWORD
 ```
 
-Nacos 默认关闭，Gateway 和订单 Feign 使用本地固定地址，以便不启动注册中心也能开发。需要服务发现时设置 `NACOS_ENABLED=true`。
+`SHOP_ADMIN_PASSWORD` 仅供本机 Playwright 从忽略的 `config/.env` 读取；源码、示例和测试报告只保留占位符。
+
+Nacos 默认关闭；需要服务发现时设置 `NACOS_ENABLED=true`。未启用认证的中心请保持 `NACOS_USERNAME`、`NACOS_PASSWORD` 为空，避免客户端发送不完整的登录参数。
 
 ## 数据库初始化
 
-本次没有登录虚拟机创建或修改数据库。若目标 MySQL 中缺少新增库，请由数据库管理员执行：
+当前运行环境已创建新增数据库，并为专用应用账号授予对应权限。重建环境时可由数据库管理员执行：
 
 ```sql
 CREATE DATABASE IF NOT EXISTS qilinmall_coupon
@@ -242,22 +246,20 @@ ollama pull qwen2.5:7b
 
 后端覆盖：密码哈希、JWT 伪造、Token 撤销、地址隔离校验、验证码冷却/Mock、图片魔数、商品错误、优惠券计算、订单状态机、支付金额与退款边界、AI 端点限制和用户绑定。
 
-前端覆盖：金额/状态格式和安全 Markdown；Playwright 使用本机 Edge 验证首页标题与关键文案。
+前端覆盖：金额/状态格式和安全 Markdown；Playwright 使用本机 Edge 验证首页无控制台错误，并覆盖注册、购买、支付、履约、评价、售后退款、通知、AI 和秒杀异步建单全链路。
 
-Testcontainers 迁移测试在 Docker 不可用时跳过。秒杀 Redis 并发测试会读取本地 `.env`，仅在 Redis 认证可用时真实执行；认证不可用时跳过，不会伪造并发通过。
+Testcontainers 迁移测试在 Docker 不可用时跳过。秒杀 Redis 并发测试读取本地 `.env`，本次已使用 Redis ACL 账号真实执行。
 
-## 外部阻塞项
+## 已验证边界
 
-截至 2026-11-11：
+1. MySQL、Redis、RabbitMQ、MinIO 和 Nacos 服务间调用已完成实际集成验证；内部地址接口和秒杀 JSON 消息消费链路均由完整 E2E 覆盖。
+2. 支付宝沙箱凭据和公网回调尚未验证；没有凭据时系统会明确报未配置。
+3. `qwen2.5:0.5b` 已验证 SSE 连通和流式结束，但小模型的回答准确性有限；需要稳定工具推理时建议安装 3B/7B 模型。
+4. 本机无 Docker，两个 Testcontainers 迁移测试跳过。
+5. 旧静态 HTML 保留为回滚入口，不属于新 Vue 应用运行路径。
+6. npm 的 4 个 moderate 告警位于 `@vue/test-utils -> js-beautify -> glob/editorconfig/minimatch` 的开发依赖链；生产依赖无 high/critical 告警，当前上游版本尚无非破坏性修复。
 
-1. MySQL `3306` 可连通，但本地 `.env` 中的应用账号和 root 账号均被返回 `Access denied`。因此无法启动业务服务、执行 Flyway 或完成数据库端到端。
-2. Redis `6379` 可连通，但本地密码认证返回 `WRONGPASS`。因此秒杀 Lua 并发测试和依赖 Redis 的登录/购物车链路未完成真实执行。
-3. 支付宝沙箱凭据和公网回调尚未验证；没有凭据时系统会明确报未配置。
-4. `qwen2.5:0.5b` 只适合连通性测试，真实问答已观察到事实幻觉；完整工具调用仍需在数据库恢复后复测，建议安装 3B/7B 模型。
-5. 本机无 Docker，两个 Testcontainers 迁移测试跳过。
-6. 旧静态 HTML 暂未删除。它们保留为回滚入口，需在新 Vue 全链路通过后再清理，避免在未完成浏览器验收时丢失可用页面。
-
-解决 MySQL/Redis 凭据后，按启动顺序运行服务，再执行：
+服务启动后执行：
 
 ```powershell
 cd frontend

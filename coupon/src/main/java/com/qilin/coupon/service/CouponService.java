@@ -13,6 +13,9 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.Timestamp;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -60,16 +63,18 @@ public class CouponService {
     public Long claim(Long couponId, Long userId) {
         Map<String, Object> coupon = oneForUpdate(
                 "SELECT * FROM coupon_template WHERE id=? AND status=1 FOR UPDATE", couponId);
-        require(now().before((Timestamp) coupon.get("start_time"))
-                || !now().before((Timestamp) coupon.get("end_time")), "优惠券不在领取时间");
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime start = localDateTime(coupon.get("start_time"));
+        LocalDateTime end = localDateTime(coupon.get("end_time"));
+        require(!now.isBefore(start) && now.isBefore(end), "优惠券不在领取时间");
         int total = number(coupon.get("total_quantity"));
         int claimed = number(coupon.get("claimed_quantity"));
-        require(claimed >= total, "优惠券已领完");
+        require(claimed < total, "优惠券已领完");
         int limit = number(coupon.get("per_user_limit"));
         Integer mine = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM coupon_user WHERE coupon_id=? AND user_id=?",
                 Integer.class, couponId, userId);
-        require(mine != null && mine >= limit, "已达到每人限领数量");
+        require(mine != null && mine < limit, "已达到每人限领数量");
         int updated = jdbc.update(
                 "UPDATE coupon_template SET claimed_quantity=claimed_quantity+1 "
                         + "WHERE id=? AND status=1 AND claimed_quantity<total_quantity",
@@ -78,7 +83,7 @@ public class CouponService {
         jdbc.update("""
                 INSERT INTO coupon_user(coupon_id, user_id, status, expire_time)
                 VALUES (?, ?, 0, ?)
-                """, couponId, userId, coupon.get("end_time"));
+                """, couponId, userId, Timestamp.valueOf(localDateTime(coupon.get("end_time"))));
         return jdbc.queryForObject(
                 "SELECT MAX(id) FROM coupon_user WHERE coupon_id=? AND user_id=?",
                 Long.class, couponId, userId);
@@ -266,7 +271,7 @@ public class CouponService {
     private void assertOwnerAndUsable(Map<String, Object> row, Long userId) {
         require(((Number) row.get("user_id")).longValue() == userId, "不能使用其他用户的优惠券");
         require(number(row.get("status")) == 0, "优惠券已使用或已锁定");
-        require(now().before((Timestamp) row.get("expire_time")), "优惠券已过期");
+        require(LocalDateTime.now().isBefore(localDateTime(row.get("expire_time"))), "优惠券已过期");
     }
 
     private void assertScope(Map<String, Object> row, List<Long> productIds) {
@@ -326,8 +331,21 @@ public class CouponService {
         }
     }
 
-    private Timestamp now() {
-        return Timestamp.valueOf(LocalDateTime.now());
+    private LocalDateTime localDateTime(Object value) {
+        if (value instanceof LocalDateTime dateTime) {
+            return dateTime;
+        }
+        if (value instanceof Timestamp timestamp) {
+            return timestamp.toLocalDateTime();
+        }
+        if (value instanceof java.util.Date date) {
+            return LocalDateTime.ofInstant(date.toInstant(), ZoneId.systemDefault());
+        }
+        if (value instanceof LocalDate date) {
+            return date.atStartOfDay();
+        }
+        String text = String.valueOf(value);
+        return LocalDateTime.parse(text, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
     }
 
     private int number(Object value) {

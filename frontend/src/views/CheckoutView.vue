@@ -100,7 +100,7 @@ onMounted(load)
         <h2>优惠券与备注</h2>
         <div class="field">
           <label>优惠券</label>
-          <select v-model="couponRecordId">
+          <select v-model="couponRecordId" aria-label="优惠券">
             <option :value="null">不使用优惠券</option>
             <option v-for="coupon in coupons" :key="coupon.id" :value="coupon.id">{{ coupon.name }}</option>
           </select>

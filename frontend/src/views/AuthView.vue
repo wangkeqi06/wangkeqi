@@ -104,7 +104,7 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <div class="field">
             <span>邮箱验证码</span>
             <div style="display: flex; gap: 8px">
-              <input v-model="code" inputmode="numeric" maxlength="6" required style="flex:1" />
+              <input v-model="code" aria-label="邮箱验证码" inputmode="numeric" maxlength="6" required style="flex:1" />
               <button type="button" class="ghost-button small" :disabled="cooldown > 0" @click="requestCode">
                 {{ cooldown > 0 ? `${cooldown}s` : '获取验证码' }}
               </button>

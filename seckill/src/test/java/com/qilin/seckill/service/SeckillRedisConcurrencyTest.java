@@ -41,9 +41,13 @@ class SeckillRedisConcurrencyTest {
             properties.load(reader);
         }
         String password = properties.getProperty("REDIS_PASSWORD", "");
+        String username = properties.getProperty("REDIS_USERNAME", "");
         RedisStandaloneConfiguration config = new RedisStandaloneConfiguration(
                 properties.getProperty("REDIS_HOST", "192.168.160.128"),
                 Integer.parseInt(properties.getProperty("REDIS_PORT", "6379")));
+        if (!username.isBlank()) {
+            config.setUsername(username);
+        }
         if (!password.isBlank()) {
             config.setPassword(RedisPassword.of(password));
         }
