@@ -55,7 +55,9 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             "/actuator/health/readiness",
             "/actuator/info",
             "/api/user/v1/login",
-            "/api/user/v1/register"
+            "/api/user/v1/register",
+            "/api/user/v1/email-code",
+            "/api/user/v1/password/reset"
     );
 
     private final JwtVerifier jwtVerifier;
@@ -110,7 +112,12 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
     private static final List<String> PUBLIC_GET_PATHS = List.of(
             "/api/product/v1/list",
             "/api/product/v1/detail/",
-            "/api/product/v1/category/tree"
+            "/api/product/v1/category/tree",
+            "/api/product/v1/reviews",
+            "/api/product/v1/brands",
+            "/api/coupon/v1/center",
+            "/api/seckill/v1/activities",
+            "/api/ai/v1/service-info"
     );
 
     /**

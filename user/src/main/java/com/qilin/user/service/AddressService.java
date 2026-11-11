@@ -37,6 +37,8 @@ public interface AddressService extends IService<Address> {
      */
     AddressVo detail(Long id);
 
+    AddressVo detailForUser(Long id, Long userId);
+
     /**
      * 批量删除
      */

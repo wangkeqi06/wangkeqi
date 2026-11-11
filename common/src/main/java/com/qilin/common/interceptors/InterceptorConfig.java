@@ -13,6 +13,8 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
  * 放行名单：
  *   /api/user/v1/register          注册
  *   /api/user/v1/login             登录
+ *   /api/user/v1/email-code        获取验证码
+ *   /api/user/v1/password/reset    邮箱验证码重置密码
  *   /api/user/v1/internal/**       服务间内部接口（靠 X-Internal-Token 自己鉴权）
  *   /api/order/v1/pay/notify      支付服务回调
  *   /api/payment/v1/**             支付中心（内部服务 + 收银台，单独鉴权）
@@ -36,6 +38,8 @@ public class InterceptorConfig implements WebMvcConfigurer {
                 .excludePathPatterns(
                         "/api/user/v1/register",
                         "/api/user/v1/login",
+                        "/api/user/v1/email-code",
+                        "/api/user/v1/password/reset",
                         "/api/user/v1/internal/**",
                         "/api/product/v1/internal/**",
                         "/api/order/v1/pay/notify/**",

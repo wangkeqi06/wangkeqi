@@ -2,6 +2,8 @@ package com.qilin.user.controller;
 
 
 import com.qilin.common.utils.JsonData;
+import com.qilin.common.constants.BizCodeEnum;
+import com.qilin.common.exception.BizException;
 import com.qilin.user.dto.AddressDto;
 import com.qilin.user.service.AddressService;
 import com.qilin.user.vo.AddressVo;
@@ -14,7 +16,9 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.beans.factory.annotation.Value;
 
 import java.util.List;
 
@@ -31,6 +35,9 @@ public class AddressController {
 
     @Autowired
     private AddressService addressService;
+
+    @Value("${qilin.internal.token}")
+    private String internalToken;
 
     /**
      * 新增收货地址
@@ -72,6 +79,20 @@ public class AddressController {
         AddressVo addressVo = addressService.detail(id);
         if (addressVo == null) {
             return JsonData.error(500, "地址不存在");
+        }
+        return JsonData.ok(addressVo);
+    }
+
+    @GetMapping("/internal/detail/{id}")
+    public JsonData internalDetail(@RequestHeader("X-Internal-Token") String token,
+                                   @RequestHeader("X-User-Id") Long userId,
+                                   @PathVariable Long id) {
+        if (token == null || !token.equals(internalToken)) {
+            throw new BizException(BizCodeEnum.NO_PERMISSION);
+        }
+        AddressVo addressVo = addressService.detailForUser(id, userId);
+        if (addressVo == null) {
+            return JsonData.error(404, "地址不存在");
         }
         return JsonData.ok(addressVo);
     }

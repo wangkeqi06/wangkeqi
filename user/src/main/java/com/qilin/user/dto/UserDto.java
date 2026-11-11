@@ -31,5 +31,7 @@ public class UserDto {
     private Date createTime;
     //邮箱
     private String mail;
+    //QQ 邮箱验证码
+    private String verificationCode;
 }
 

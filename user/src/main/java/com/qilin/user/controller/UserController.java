@@ -2,7 +2,15 @@ package com.qilin.user.controller;
 
 
 import com.qilin.common.utils.JsonData;
+import com.qilin.common.annotation.AdminOnly;
+import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.common.vo.LoginUser;
+import com.qilin.user.dto.AdminStatusRequest;
+import com.qilin.user.dto.BindEmailRequest;
+import com.qilin.user.dto.EmailCodeRequest;
+import com.qilin.user.dto.PasswordChangeRequest;
+import com.qilin.user.dto.PasswordResetRequest;
+import com.qilin.user.dto.ProfileUpdateRequest;
 import com.qilin.user.dto.UserDto;
 import com.qilin.user.service.UserService;
 import com.qilin.user.vo.UserVo;
@@ -13,10 +21,13 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_UNREGISTER;
 
@@ -82,6 +93,49 @@ public class UserController {
                            HttpServletResponse response) {
         clearAuthCookie(response);
         return userService.logout(token);
+    }
+
+    @PostMapping("/email-code")
+    public JsonData emailCode(@RequestBody EmailCodeRequest request) {
+        return userService.requestEmailCode(request.getMail(), request.getScene());
+    }
+
+    @PostMapping("/password/reset")
+    public JsonData resetPassword(@RequestBody PasswordResetRequest request) {
+        return userService.resetPassword(request);
+    }
+
+    @PostMapping("/password/change")
+    public JsonData changePassword(@RequestBody PasswordChangeRequest request) {
+        return userService.changePassword(request);
+    }
+
+    @PutMapping("/profile")
+    public JsonData updateProfile(@RequestBody ProfileUpdateRequest request) {
+        return userService.updateProfile(request);
+    }
+
+    @PostMapping("/avatar")
+    public JsonData avatar(@RequestParam("file") MultipartFile file) {
+        return userService.updateAvatar(file);
+    }
+
+    @PostMapping("/email/bind")
+    public JsonData bindEmail(@RequestBody BindEmailRequest request) {
+        return userService.bindEmail(request);
+    }
+
+    @AdminOnly
+    @GetMapping("/admin/users")
+    public JsonData adminUsers(@RequestParam(required = false) String keyword,
+                               @RequestParam(required = false) Integer status) {
+        return JsonData.ok(userService.adminUsers(keyword, status));
+    }
+
+    @AdminOnly
+    @PutMapping("/admin/users/status")
+    public JsonData updateUserStatus(@RequestBody AdminStatusRequest request) {
+        return userService.updateUserStatus(request, LoginUserHolder.get().getId());
     }
 
     private void writeAuthCookie(HttpServletResponse response, String token) {

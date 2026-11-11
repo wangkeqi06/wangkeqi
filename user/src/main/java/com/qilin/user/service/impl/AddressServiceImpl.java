@@ -8,6 +8,7 @@ import com.qilin.user.dao.AddressDao;
 import com.qilin.user.dto.AddressDto;
 import com.qilin.user.entity.Address;
 import com.qilin.user.service.AddressService;
+import com.qilin.user.service.AddressValidator;
 import com.qilin.user.vo.AddressVo;
 import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
@@ -35,6 +36,7 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public AddressVo add(AddressDto addressDto) {
+        AddressValidator.validate(addressDto);
         Address address = new Address();
         BeanUtils.copyProperties(addressDto, address);
 
@@ -64,6 +66,7 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
     @Override
     @Transactional(rollbackFor = Exception.class)
     public boolean updateAddress(AddressDto addressDto) {
+        AddressValidator.validate(addressDto);
         Long userId = LoginUserHolder.get().getId();
         Address old = getById(addressDto.getId());
         if (old == null || !userId.equals(old.getUserId())) {
@@ -106,8 +109,16 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
      */
     @Override
     public AddressVo detail(Long id) {
+        return detailForUser(id, LoginUserHolder.get().getId());
+    }
+
+    @Override
+    public AddressVo detailForUser(Long id, Long userId) {
+        if (id == null || userId == null) {
+            return null;
+        }
         Address address = getById(id);
-        if (address == null || !LoginUserHolder.get().getId().equals(address.getUserId())) {
+        if (address == null || !userId.equals(address.getUserId())) {
             return null;
         }
         AddressVo addressVo = new AddressVo();

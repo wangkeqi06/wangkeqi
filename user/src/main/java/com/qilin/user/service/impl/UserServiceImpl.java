@@ -11,11 +11,20 @@ import com.qilin.common.utils.JsonData;
 import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.common.utils.TokenStore;
 import com.qilin.common.vo.LoginUser;
+import com.qilin.common.exception.BizException;
+import com.qilin.user.config.MailProperties;
 import com.qilin.user.dao.UserDao;
+import com.qilin.user.dto.AdminStatusRequest;
+import com.qilin.user.dto.BindEmailRequest;
+import com.qilin.user.dto.PasswordChangeRequest;
+import com.qilin.user.dto.PasswordResetRequest;
+import com.qilin.user.dto.ProfileUpdateRequest;
 import com.qilin.user.dto.UserDto;
 import com.qilin.user.entity.User;
 import com.qilin.user.security.PasswordHasher;
+import com.qilin.user.service.AvatarStorageService;
 import com.qilin.user.service.UserService;
+import com.qilin.user.service.VerificationCodeService;
 import com.qilin.user.vo.UserVo;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
@@ -25,9 +34,13 @@ import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Date;
+import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import static com.qilin.common.constants.BizCodeEnum.*;
 
@@ -57,6 +70,15 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private VerificationCodeService verificationCodeService;
+
+    @Autowired
+    private AvatarStorageService avatarStorageService;
+
+    @Autowired
+    private MailProperties mailProperties;
+
     /**
      * 邮箱格式正则
      */
@@ -79,6 +101,10 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (userDto.getPwd().length() < 8 || !passwordHasher.isBcryptInputSupported(userDto.getPwd())) {
             return JsonData.error(400, "密码至少 8 位，且不能超过 72 个 UTF-8 字节");
         }
+        if (mailProperties.isRequireVerification()) {
+            verificationCodeService.verifyAndConsume(userDto.getMail(), "REGISTER", userDto.getVerificationCode());
+        }
+        userDto.setMail(userDto.getMail().trim().toLowerCase(Locale.ROOT));
 
         // ===== 2. 查重：同一个邮箱只能注册一次 =====
         LambdaQueryWrapper<User> mailWrapper = Wrappers.lambdaQuery(User.class);
@@ -251,6 +277,226 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         long remain = JWTUtil.remainSeconds(token);
         TokenStore.blacklist(token, remain);
         return JsonData.ok("已退出登录");
+    }
+
+    @Override
+    public JsonData requestEmailCode(String mail, String scene) {
+        return JsonData.ok(verificationCodeService.send(mail, scene));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData resetPassword(PasswordResetRequest request) {
+        if (request == null || StrUtil.isBlank(request.getMail())
+                || StrUtil.isBlank(request.getNewPassword())) {
+            throw new BizException(400, "重置密码参数不完整");
+        }
+        assertPassword(request.getNewPassword());
+        verificationCodeService.verifyAndConsume(request.getMail(), "RESET_PASSWORD", request.getCode());
+        User user = findByMail(request.getMail());
+        if (user == null) {
+            return JsonData.ok("如果该邮箱已注册，密码将完成重置");
+        }
+        updatePassword(user, request.getNewPassword(), "邮箱验证码重置密码");
+        return JsonData.ok("密码已重置，请重新登录");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData changePassword(PasswordChangeRequest request) {
+        if (request == null || StrUtil.isBlank(request.getOldPassword())
+                || StrUtil.isBlank(request.getNewPassword())) {
+            throw new BizException(400, "修改密码参数不完整");
+        }
+        assertPassword(request.getNewPassword());
+        Long userId = currentUserId();
+        User user = getById(userId);
+        if (user == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        if (!passwordHasher.matches(request.getOldPassword(), user.getPwd(), user.getSecret())) {
+            throw new BizException(400, "原密码不正确");
+        }
+        if (passwordHasher.matches(request.getNewPassword(), user.getPwd(), user.getSecret())) {
+            throw new BizException(400, "新密码不能与原密码相同");
+        }
+        updatePassword(user, request.getNewPassword(), "用户主动修改密码");
+        return JsonData.ok("密码已修改，请重新登录");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData updateProfile(ProfileUpdateRequest request) {
+        if (request == null) {
+            throw new BizException(400, "资料不能为空");
+        }
+        Long userId = currentUserId();
+        User user = getById(userId);
+        if (user == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        if (request.getName() != null) {
+            String name = request.getName().trim();
+            if (name.length() < 2 || name.length() > 32) {
+                throw new BizException(400, "昵称长度应为 2-32 个字符");
+            }
+            user.setName(name);
+        }
+        if (request.getSlogan() != null) {
+            if (request.getSlogan().length() > 255) {
+                throw new BizException(400, "个性签名不能超过 255 个字符");
+            }
+            user.setSlogan(request.getSlogan().trim());
+        }
+        if (request.getSex() != null) {
+            if (request.getSex() != 0 && request.getSex() != 1) {
+                throw new BizException(400, "性别参数不正确");
+            }
+            user.setSex(request.getSex());
+        }
+        user.setUpdateTime(new Date());
+        updateById(user);
+        auditProfile(userId, userId, "UPDATE_PROFILE", "用户修改个人资料");
+        return JsonData.ok(toVo(user));
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData updateAvatar(MultipartFile file) {
+        Long userId = currentUserId();
+        String url = avatarStorageService.storeAvatar(userId, file);
+        User user = getById(userId);
+        if (user == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        user.setHeadImg(url);
+        user.setUpdateTime(new Date());
+        updateById(user);
+        auditProfile(userId, userId, "UPDATE_AVATAR", url);
+        return JsonData.ok(url);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData bindEmail(BindEmailRequest request) {
+        if (request == null || StrUtil.isBlank(request.getMail())
+                || StrUtil.isBlank(request.getPassword())) {
+            throw new BizException(400, "绑定邮箱参数不完整");
+        }
+        Long userId = currentUserId();
+        User user = getById(userId);
+        if (user == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        if (!passwordHasher.matches(request.getPassword(), user.getPwd(), user.getSecret())) {
+            throw new BizException(400, "登录密码不正确");
+        }
+        String newMail = request.getMail().trim().toLowerCase(Locale.ROOT);
+        if (newMail.equalsIgnoreCase(user.getMail())) {
+            throw new BizException(400, "新邮箱与当前邮箱相同");
+        }
+        User existing = findByMail(newMail);
+        if (existing != null) {
+            throw new BizException(ACCOUNT_REPEAT);
+        }
+        verificationCodeService.verifyAndConsume(newMail, "BIND_EMAIL", request.getCode());
+        user.setMail(newMail);
+        user.setUpdateTime(new Date());
+        updateById(user);
+        TokenStore.revokeUserTokens(userId);
+        auditProfile(userId, userId, "BIND_EMAIL", "更换登录邮箱并要求重新登录");
+        return JsonData.ok("邮箱已更新，请重新登录");
+    }
+
+    @Override
+    public List<UserVo> adminUsers(String keyword, Integer status) {
+        LambdaQueryWrapper<User> wrapper = Wrappers.lambdaQuery(User.class);
+        if (StrUtil.isNotBlank(keyword)) {
+            String value = keyword.trim();
+            wrapper.and(query -> query.like(User::getMail, value).or().like(User::getName, value));
+        }
+        if (status != null) {
+            wrapper.eq(User::getStatus, status);
+        }
+        wrapper.orderByDesc(User::getCreateTime).last("LIMIT 200");
+        return list(wrapper).stream().map(this::toVo).collect(Collectors.toList());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData updateUserStatus(AdminStatusRequest request, Long operatorId) {
+        if (request == null || request.getUserId() == null
+                || (request.getStatus() != 0 && request.getStatus() != 1)) {
+            throw new BizException(400, "用户状态参数不正确");
+        }
+        if (request.getUserId().equals(operatorId) && request.getStatus() == 0) {
+            throw new BizException(400, "管理员不能禁用自己");
+        }
+        User target = getById(request.getUserId());
+        if (target == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        Long adminCount = userDao.selectCount(Wrappers.lambdaQuery(User.class)
+                .eq(User::getRole, 1).eq(User::getStatus, 1));
+        if (target.getRole() != null && target.getRole() == 1 && adminCount <= 1 && request.getStatus() == 0) {
+            throw new BizException(400, "不能禁用最后一个可用管理员");
+        }
+        target.setStatus(request.getStatus());
+        target.setUpdateTime(new Date());
+        updateById(target);
+        if (request.getStatus() == 0) {
+            TokenStore.revokeUserTokens(target.getId());
+        }
+        auditProfile(target.getId(), operatorId, "ADMIN_STATUS", request.getReason());
+        return JsonData.ok();
+    }
+
+    private void updatePassword(User user, String newPassword, String action) {
+        assertPassword(newPassword);
+        user.setPwd(passwordHasher.encode(newPassword));
+        user.setSecret(null);
+        user.setUpdateTime(new Date());
+        updateById(user);
+        TokenStore.revokeUserTokens(user.getId());
+        auditProfile(user.getId(), user.getId(), "UPDATE_PASSWORD", action);
+    }
+
+    private void assertPassword(String password) {
+        if (password == null || password.length() < 8 || !passwordHasher.isBcryptInputSupported(password)) {
+            throw new BizException(400, "密码至少 8 位，且不能超过 72 个 UTF-8 字节");
+        }
+    }
+
+    private User findByMail(String mail) {
+        if (mail == null) {
+            return null;
+        }
+        return userDao.selectOne(Wrappers.lambdaQuery(User.class)
+                .eq(User::getMail, mail.trim().toLowerCase(Locale.ROOT)));
+    }
+
+    private Long currentUserId() {
+        LoginUser user = LoginUserHolder.get();
+        if (user == null || user.getId() == null) {
+            throw new BizException(401, "请先登录");
+        }
+        return user.getId();
+    }
+
+    private void auditProfile(Long userId, Long operatorId, String action, String detail) {
+        try {
+            jdbcTemplate.update(
+                    "INSERT INTO user_profile_audit(user_id, operator_id, action, detail) VALUES (?, ?, ?, ?)",
+                    userId, operatorId, action, StrUtil.maxLength(detail, 500));
+        } catch (Exception e) {
+            log.warn("用户资料审计写入失败 userId={}, action={}", userId, action);
+        }
+    }
+
+    private UserVo toVo(User user) {
+        UserVo vo = new UserVo();
+        BeanUtils.copyProperties(user, vo);
+        return vo;
     }
 
 }

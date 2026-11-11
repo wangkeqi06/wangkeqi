@@ -27,4 +27,6 @@ public class UserVo {
     private Date createTime;
     //邮箱
     private String mail;
+    private Integer status;
+    private Date updateTime;
 }
