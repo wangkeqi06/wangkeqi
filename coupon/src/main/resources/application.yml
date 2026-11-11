@@ -1,0 +1,38 @@
+server:
+  port: 9002
+
+spring:
+  application:
+    name: qilin-coupon
+  config:
+    import:
+      - optional:file:../../config/application-shared.yml
+      - optional:file:../config/application-shared.yml
+      - optional:file:config/application-shared.yml
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:${INFRA_HOST:192.168.160.128}}:${MYSQL_PORT:3306}/qilinmall_coupon?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:${INFRA_HOST:192.168.160.128}}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: auto
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

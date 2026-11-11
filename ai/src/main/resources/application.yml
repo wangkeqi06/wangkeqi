@@ -1,0 +1,48 @@
+server:
+  port: 9005
+
+spring:
+  application:
+    name: qilin-ai
+  config:
+    import:
+      - optional:file:../../config/application-shared.yml
+      - optional:file:../config/application-shared.yml
+      - optional:file:config/application-shared.yml
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:${INFRA_HOST:192.168.160.128}}:${MYSQL_PORT:3306}/qilinmall_ai?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+  data:
+    redis:
+      host: ${REDIS_HOST:${INFRA_HOST:192.168.160.128}}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: auto
+
+qilin:
+  ai:
+    provider: ${AI_PROVIDER:ollama}
+    base-url: ${AI_BASE_URL:http://192.168.160.1:11434}
+    api-key: ${AI_API_KEY:}
+    chat-model: ${AI_CHAT_MODEL:qwen2.5:0.5b}
+    embedding-model: ${AI_EMBEDDING_MODEL:nomic-embed-text}
+    max-output-tokens: 800
+    timeout-seconds: 60
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

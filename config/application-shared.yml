@@ -3,6 +3,20 @@
 
 ip: ${SHOP_IP:127.0.0.1}
 
+spring:
+  cloud:
+    nacos:
+      discovery:
+        enabled: ${NACOS_ENABLED:false}
+        server-addr: ${NACOS_ADDR:192.168.160.128:8848}
+        username: ${NACOS_USERNAME:nacos}
+        password: ${NACOS_PASSWORD:}
+        namespace: ${NACOS_NAMESPACE:}
+  servlet:
+    multipart:
+      max-file-size: 5MB
+      max-request-size: 6MB
+
 qilin:
   jwt:
     secret: ${JWT_SECRET:qilin-dev-jwt-secret-at-least-32-bytes-long}
@@ -10,6 +24,18 @@ qilin:
     prefix: qilin
   internal:
     token: ${INTERNAL_TOKEN:qilin-dev-internal-token}
+  mail:
+    host: ${MAIL_HOST:smtp.qq.com}
+    port: ${MAIL_PORT:465}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
+    mock: ${MOCK_MAIL:false}
+  minio:
+    endpoint: ${MINIO_ENDPOINT:http://192.168.160.128:9000}
+    public-endpoint: ${MINIO_PUBLIC_ENDPOINT:http://192.168.160.128:9000}
+    access-key: ${MINIO_ACCESS_KEY:}
+    secret-key: ${MINIO_SECRET_KEY:}
+    bucket: ${MINIO_BUCKET:qilin-shop}
 
 logging:
   level:
