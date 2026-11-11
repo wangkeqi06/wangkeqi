@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.qilin.product.dao.ProductSkuDao">
+
+    <resultMap type="com.qilin.product.entity.ProductSku" id="ProductSkuMap">
+        <result property="id" column="id" jdbcType="BIGINT"/>
+        <result property="productId" column="product_id" jdbcType="BIGINT"/>
+        <result property="skuCode" column="sku_code" jdbcType="VARCHAR"/>
+        <result property="specs" column="specs" jdbcType="VARCHAR"/>
+        <result property="price" column="price" jdbcType="NUMERIC"/>
+        <result property="stock" column="stock" jdbcType="INTEGER"/>
+        <result property="sales" column="sales" jdbcType="INTEGER"/>
+        <result property="img" column="img" jdbcType="VARCHAR"/>
+        <result property="createTime" column="create_time" jdbcType="TIMESTAMP"/>
+        <result property="updateTime" column="update_time" jdbcType="TIMESTAMP"/>
+        <result property="deleted" column="deleted" jdbcType="TINYINT"/>
+    </resultMap>
+
+    <!-- 批量插入SKU：一条 insert 带多个 values，比循环单条插入快很多 -->
+    <insert id="insertBatch" keyProperty="id" useGeneratedKeys="true">
+        insert into product_sku(product_id, sku_code, specs, price, stock, sales, img, create_time, update_time, deleted)
+        values
+        <foreach collection="entities" item="entity" separator=",">
+            (#{entity.productId}, #{entity.skuCode}, #{entity.specs}, #{entity.price}, #{entity.stock},
+            #{entity.sales}, #{entity.img}, #{entity.createTime}, #{entity.updateTime}, 0)
+        </foreach>
+    </insert>
+
+    <!-- 扣减SKU库存：stock >= num 才更新，返回 0 行表示库存不足 -->
+    <update id="reduceStock">
+        update product_sku
+        set stock = stock - #{num}, update_time = now()
+        where id = #{id} and product_id = #{productId} and deleted = 0 and stock >= #{num}
+    </update>
+
+    <!-- 回滚SKU库存 -->
+    <update id="rollbackStock">
+        update product_sku
+        set stock = stock + #{num}, update_time = now()
+        where id = #{id} and product_id = #{productId}
+    </update>
+
+</mapper>

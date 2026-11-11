@@ -1,0 +1,57 @@
+server:
+  port: 8002
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: order-service
+  config:
+    import:
+      - optional:file:../../config/application-shared.yml
+      - optional:file:../config/application-shared.yml
+      - optional:file:config/application-shared.yml
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 2
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:${ip}}:${MYSQL_PORT:3306}/shop_order?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:${ip}}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+  cloud:
+    discovery:
+      client:
+        simple:
+          instances:
+            service-user:
+              - uri: ${USER_SERVICE_URL:http://${ip}:8000}
+            product-service:
+              - uri: ${PRODUCT_SERVICE_URL:http://${ip}:8001}
+            payment-service:
+              - uri: ${PAYMENT_SERVICE_URL:http://${ip}:9003}
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: auto
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl
+
+order:
+  pay-timeout-minutes: 15
+  cancel-scan-limit: 100
+
+qilin:
+  order:
+    callback-url: ${ORDER_CALLBACK_URL:http://${ip}:8002/api/order/v1/pay/notify}
+  payment:
+    secret: ${PAY_SECRET:dev-pay-secret-change-me}

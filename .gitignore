@@ -1,0 +1,45 @@
+# Java / Maven build output
+target/
+**/target/
+*.class
+*.jar
+
+# Runtime output and diagnostic evidence
+logs/
+.logs/
+*.log
+*.bmp
+*.rdb
+artifacts/
+*.pid
+hs_err_pid*
+
+# IDE
+.idea/
+*.iws
+*.iml
+*.ipr
+
+# Frontend dependencies and build output
+node_modules/
+dist/
+test-results/
+playwright-report/
+coverage/
+
+# Local configuration and secrets
+application-local.yml
+application-local.yaml
+application-local.properties
+.env
+.env.local
+config/.env
+config/.env.backup-*
+config/*.local.yml
+config/*.local.yaml
+config/*.local.properties
+!config/.env.example
+
+# OS files
+.DS_Store
+Thumbs.db

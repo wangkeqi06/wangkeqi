@@ -1,0 +1,36 @@
+server:
+  port: 8000
+  servlet:
+    encoding:
+      charset: UTF-8
+      force: true
+
+spring:
+  application:
+    name: service-user
+  config:
+    import:
+      - optional:file:../../config/application-shared.yml
+      - optional:file:../config/application-shared.yml
+      - optional:file:config/application-shared.yml
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    baseline-version: 2
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    url: jdbc:mysql://${MYSQL_HOST:${ip}}:${MYSQL_PORT:3306}/shop_user?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    username: ${MYSQL_USERNAME:root}
+    password: ${MYSQL_PASSWORD:}
+  data:
+    redis:
+      host: ${REDIS_HOST:${ip}}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+
+mybatis-plus:
+  global-config:
+    db-config:
+      id-type: auto
+  configuration:
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl

@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>登录 · 麒麟</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/qilin-theme.css?v=20261030-v3">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+
+  <main class="auth-page">
+    <section class="auth-shell">
+      <aside class="auth-art">
+        <a class="brand" href="/index.html">
+          <span class="brand-mark">麟</span>
+          <span class="brand-copy"><b>麒麟</b><small>QILIN SELECT</small></span>
+        </a>
+        <div>
+          <h2>欢迎回来，<br>继续你的好物之旅。</h2>
+          <p>登录后可保存购物车、管理地址并查看自己的订单。</p>
+          <div class="auth-points">
+            <div class="auth-point"><i>01</i><span>购物车云端保存，换设备也能接着买</span></div>
+            <div class="auth-point"><i>02</i><span>收货地址和订单记录随账号保存</span></div>
+            <div class="auth-point"><i>02</i><span>订单状态实时可查，支付更安心</span></div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:rgba(255,255,255,.65)">麒麟 微服务商城 · 演示项目</p>
+      </aside>
+
+      <div class="auth-form">
+        <h1>登录账号</h1>
+        <p class="auth-desc">使用注册邮箱和密码登录。</p>
+
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label class="field-label" for="login-mail">邮箱 <em>*</em></label>
+            <input class="input" id="login-mail" name="mail" type="email" maxlength="128"
+                   autocomplete="email" placeholder="请输入注册邮箱" required>
+          </div>
+          <div class="field">
+            <label class="field-label" for="login-pwd">密码 <em>*</em></label>
+            <input class="input" id="login-pwd" name="pwd" type="password" maxlength="64"
+                   autocomplete="current-password" placeholder="请输入密码" required>
+          </div>
+          <button class="btn btn-primary btn-block btn-lg" type="submit" id="login-btn">登录</button>
+        </form>
+
+        <p class="auth-switch">还没有账号？<a id="to-register" href="/register.html">立即注册</a></p>
+        <div class="auth-note">
+          登录状态会保存在当前浏览器中。若提示登录失效，重新登录即可。支付为模拟流程，不会真实扣款。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container"><strong>麒麟</strong> · 安全登录，放心购物</div>
+  </footer>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/assets/api.js?v=20261030-v3"></script>
+  <script src="/assets/ui.js?v=20261030-v3"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var form = document.getElementById("login-form");
+      var mailInput = document.getElementById("login-mail");
+      var pwdInput = document.getElementById("login-pwd");
+      var btn = document.getElementById("login-btn");
+      var redirect = UI.safeRedirect(UI.getQuery("redirect"), "/index.html");
+      var prefillMail = UI.getQuery("mail") || "";
+      var submitting = false;
+
+      function init() {
+        UI.initNav("");
+        if (prefillMail) mailInput.value = prefillMail;
+        var registerLink = document.getElementById("to-register");
+        if (registerLink && UI.getQuery("redirect")) {
+          registerLink.href = "/register.html?redirect=" + encodeURIComponent(UI.getQuery("redirect"));
+        }
+        form.addEventListener("submit", submit);
+      }
+
+      async function submit(event) {
+        event.preventDefault();
+        if (submitting) return;
+        var mail = mailInput.value.trim();
+        var pwd = pwdInput.value;
+        if (!mail) {
+          UI.toast("请输入邮箱", "warning");
+          mailInput.focus();
+          return;
+        }
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+          UI.toast("请输入正确的邮箱格式", "warning");
+          mailInput.focus();
+          return;
+        }
+        if (!pwd) {
+          UI.toast("请输入密码", "warning");
+          pwdInput.focus();
+          return;
+        }
+
+        submitting = true;
+        UI.setLoading(btn, true, "登录中…");
+        try {
+          await API.auth.login(mail, pwd);
+          // JWT 由服务端写入 HttpOnly Cookie；本地只保存非敏感的会话标记。
+          API.setToken("cookie-session");
+          UI.flash("登录成功，欢迎回来", "success");
+          location.href = redirect;
+        } catch (error) {
+          submitting = false;
+          UI.setLoading(btn, false);
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,206 @@
+-- Repair legacy catalogs where V2 updated products 1-18 before those rows existed.
+-- Keep this as a forward-only migration so databases that already applied V2-V6
+-- receive the same repair without Flyway checksum failures.
+
+INSERT INTO product_category
+  (id, parent_id, name, level, sort, status, create_time, update_time)
+VALUES
+  (1,  0,  '手机数码',   1, 1, 1, NOW(), NOW()),
+  (2,  0,  '电脑办公',   1, 2, 1, NOW(), NOW()),
+  (3,  1,  '智能手机',   2, 1, 1, NOW(), NOW()),
+  (4,  2,  '笔记本电脑', 2, 1, 1, NOW(), NOW()),
+  (5,  1,  '音频设备',   2, 2, 1, NOW(), NOW()),
+  (6,  1,  '智能穿戴',   2, 3, 1, NOW(), NOW()),
+  (7,  2,  '电脑外设',   2, 2, 1, NOW(), NOW()),
+  (8,  1,  '平板电纸',   2, 4, 1, NOW(), NOW()),
+  (9,  1,  '摄影摄像',   2, 5, 1, NOW(), NOW()),
+  (10, 2,  '数字配件',   2, 3, 1, NOW(), NOW()),
+  (11, 2,  '网络设备',   2, 4, 1, NOW(), NOW()),
+  (12, 0,  '家用电器',   1, 3, 1, NOW(), NOW()),
+  (13, 12, '厨房电器',   2, 1, 1, NOW(), NOW()),
+  (14, 0,  '运动户外',   1, 4, 1, NOW(), NOW()),
+  (15, 0,  '箱包配饰',   1, 5, 1, NOW(), NOW()),
+  (16, 0,  '家居生活',   1, 6, 1, NOW(), NOW()),
+  (17, 0,  '图书文娱',   1, 7, 1, NOW(), NOW())
+ON DUPLICATE KEY UPDATE
+  parent_id = VALUES(parent_id),
+  name = VALUES(name),
+  level = VALUES(level),
+  sort = VALUES(sort),
+  status = 1,
+  update_time = NOW();
+
+INSERT IGNORE INTO product
+  (id, category_id, name, subtitle, main_img, images, detail,
+   price, original_price, stock, sales, status, create_time, update_time)
+VALUES
+  (2, 4, 'ASUS ROG 枪神8 Plus',
+   'i9-14900HX · RTX 4060 · 16GB+1TB',
+   '/assets/products/real/rog-strix-g16.jpg', '[]',
+   '<p><strong>ROG 枪神8 Plus 游戏本</strong></p><p>高性能处理器与独立显卡组合，高刷新率电竞屏适合大型游戏和内容创作。演示价格仅供参考。</p>',
+   11999.00, 13999.00, 30, 91, 1, NOW(), NOW()),
+  (3, 5, 'Apple AirPods Pro 2',
+   '主动降噪 · 自适应通透 · USB-C 充电盒',
+   '/assets/products/real/airpods-pro-2.jpg', '[]',
+   '<p><strong>Apple AirPods Pro 第二代</strong></p><p>主动降噪、自适应通透模式和个性化空间音频，适合通勤与日常佩戴。</p>',
+   1899.00, 1999.00, 80, 518, 1, NOW(), NOW()),
+  (4, 6, 'HUAWEI WATCH GT 5 Pro',
+   '钛金属表壳 · 专业健康监测 · 长续航',
+   '/assets/products/real/huawei-watch-gt5-pro.jpg', '[]',
+   '<p><strong>HUAWEI WATCH GT 5 Pro</strong></p><p>支持心率、血氧、睡眠与多种运动模式监测，兼顾商务和运动佩戴。</p>',
+   2488.00, 2988.00, 50, 163, 1, NOW(), NOW()),
+  (5, 7, 'Logitech MX Mechanical 无线机械键盘',
+   '矮轴机械结构 · 三模连接 · 智能背光',
+   '/assets/products/real/logitech-mx-mechanical.jpg', '[]',
+   '<p><strong>罗技 MX Mechanical</strong></p><p>适合多设备办公的无线机械键盘，支持蓝牙和接收器连接，并具备智能背光。</p>',
+   899.00, 999.00, 90, 132, 1, NOW(), NOW()),
+  (6, 7, 'Dell UltraSharp U2723QE 显示器',
+   '27 英寸 4K IPS Black · Type-C · 升降旋转',
+   '/assets/products/real/dell-u2723qe.jpg', '[]',
+   '<p><strong>戴尔 UltraSharp 27 英寸 4K 显示器</strong></p><p>IPS Black 面板、丰富接口和人体工学支架，适合专业办公与内容创作。</p>',
+   3999.00, 4499.00, 40, 84, 1, NOW(), NOW()),
+  (7, 8, 'Apple iPad Air 11 英寸 M2',
+   'M2 芯片 · 11 英寸全面屏 · 128GB',
+   '/assets/products/real/ipad-air-m2.jpg', '[]',
+   '<p><strong>Apple iPad Air M2</strong></p><p>轻薄全面屏设计，支持 Apple Pencil Pro 和妙控键盘，适合学习、办公和影音娱乐。</p>',
+   4799.00, 5199.00, 65, 205, 1, NOW(), NOW()),
+  (8, 9, 'Sony Alpha 7C II 全画幅相机',
+   '3300 万像素 · 4K 视频 · 轻量全画幅',
+   '/assets/products/real/sony-a7c-ii.jpg', '[]',
+   '<p><strong>索尼 Alpha 7C II</strong></p><p>紧凑轻量的全画幅微单相机，具备快速对焦和高质量视频能力，适合旅行与人像创作。</p>',
+   13999.00, 14999.00, 25, 46, 1, NOW(), NOW()),
+  (9, 5, 'JBL Flip 7 便携蓝牙音箱',
+   'IP68 防水 · 强劲低音 · 多台串联',
+   '/assets/products/real/jbl-flip-7.jpg', '[]',
+   '<p><strong>JBL Flip 7</strong></p><p>适合居家、露营和户外聚会的便携蓝牙音箱，支持防水和多台音箱串联。</p>',
+   999.00, 1199.00, 80, 318, 1, NOW(), NOW()),
+  (10, 5, 'Sony WH-1000XM5 头戴式降噪耳机',
+   '旗舰降噪 · 30 小时续航 · 多点连接',
+   '/assets/products/real/sony-wh1000xm5.jpg', '[]',
+   '<p><strong>索尼 WH-1000XM5</strong></p><p>旗舰级主动降噪耳机，支持多点连接和高解析音频，适合通勤与长时间办公。</p>',
+   2899.00, 3199.00, 60, 244, 1, NOW(), NOW()),
+  (11, 10, 'Logitech MX Master 3S 无线鼠标',
+   '8000 DPI · 静音按键 · 多设备切换',
+   '/assets/products/real/logitech-mx-master-3s.jpg', '[]',
+   '<p><strong>罗技 MX Master 3S</strong></p><p>人体工学无线鼠标，支持多设备切换、高速滚动和静音按键。</p>',
+   699.00, 799.00, 120, 690, 1, NOW(), NOW()),
+  (12, 11, 'TP-LINK BE6500 Wi-Fi 7 路由器',
+   'Wi-Fi 7 双频 · 2.5G 网口 · 全屋覆盖',
+   '/assets/products/real/tplink-be6500.jpg', '[]',
+   '<p><strong>TP-LINK BE6500 Wi-Fi 7 路由器</strong></p><p>面向多设备家庭和高速宽带的 Wi-Fi 7 路由器，支持 2.5G 网口和 EasyMesh 组网。</p>',
+   599.00, 699.00, 95, 372, 1, NOW(), NOW()),
+  (13, 32, 'Knoll Saarinen 会议椅',
+   '经典郁金香造型 · 人体工学 · 家用办公',
+   '/assets/products/real/knoll-chair.webp', '[]',
+   '<p><strong>Knoll Saarinen 会议椅</strong></p><p>经典现代家具设计，适合书房、会议区和居家办公空间。</p>',
+   4999.00, 5999.00, 20, 27, 1, NOW(), NOW()),
+  (14, 13, 'DeLonghi Magnifica Start 全自动咖啡机',
+   '研磨萃取一体 · 奶泡系统 · 一键咖啡',
+   '/assets/products/real/delonghi-magnifica-start.jpg', '[]',
+   '<p><strong>德龙 Magnifica Start 全自动咖啡机</strong></p><p>内置研磨器和奶泡系统，方便在家制作意式浓缩、拿铁和美式咖啡。</p>',
+   4499.00, 4999.00, 45, 62, 1, NOW(), NOW()),
+  (15, 13, 'Starbucks 经典陶瓷咖啡杯',
+   '咖啡门店同款风格 · 陶瓷杯身 · 家用办公',
+   '/assets/products/real/starbucks-mug.jpg', '[]',
+   '<p><strong>星巴克经典陶瓷咖啡杯</strong></p><p>适合家庭和办公室使用的陶瓷咖啡杯，日常咖啡与茶饮均适用。</p>',
+   139.00, 199.00, 200, 840, 1, NOW(), NOW()),
+  (16, 15, 'Osprey Daylite Plus 日光双肩包',
+   '20L 容量 · 透气背负 · 城市户外两用',
+   '/assets/products/real/osprey-daylite-plus.jpg', '[]',
+   '<p><strong>Osprey Daylite Plus 日光双肩包</strong></p><p>轻量多用途双肩包，可用于通勤、徒步和短途旅行，带独立电脑仓。</p>',
+   699.00, 799.00, 70, 175, 1, NOW(), NOW()),
+  (17, 14, 'Decathlon 可调节哑铃 20kg',
+   '快速调节 · 防滑握把 · 家用力量训练',
+   '/assets/products/real/decathlon-dumbbell.jpg', '[]',
+   '<p><strong>迪卡侬可调节哑铃 20kg</strong></p><p>适合居家力量训练的可调节哑铃，节省空间并覆盖多种训练重量。</p>',
+   399.00, 499.00, 50, 93, 1, NOW(), NOW()),
+  (18, 15, 'Ray-Ban RB2140 偏光太阳镜',
+   '经典 Wayfarer 镜框 · 偏光镜片 · UV400',
+   '/assets/products/real/rayban-rb2140.jpg', '[]',
+   '<p><strong>Ray-Ban RB2140 经典太阳镜</strong></p><p>经典复古镜框与偏光镜片组合，适合驾驶、旅行和日常户外使用。</p>',
+   1290.00, 1490.00, 80, 210, 1, NOW(), NOW());
+
+INSERT IGNORE INTO product_sku
+  (id, product_id, sku_code, specs, price, stock, sales, img, create_time, update_time)
+VALUES
+  (1, 1, 'IP16PRO-256-BLACK',
+   JSON_OBJECT('颜色', '黑色钛金属', '存储', '256GB'),
+   7999.00, 40, 0, '/assets/products/real/iphone16pro.jpg', NOW(), NOW()),
+  (2, 1, 'IP16PRO-512-DESERT',
+   JSON_OBJECT('颜色', '沙漠色钛金属', '存储', '512GB'),
+   8999.00, 30, 0, '/assets/products/real/iphone16pro.jpg', NOW(), NOW()),
+  (3, 2, 'ROG-G16-RTX4060',
+   JSON_OBJECT('显卡', 'RTX 4060', '内存', '16GB', '硬盘', '1TB'),
+   11999.00, 20, 0, '/assets/products/real/rog-strix-g16.jpg', NOW(), NOW()),
+  (4, 2, 'ROG-G16-RTX4070',
+   JSON_OBJECT('显卡', 'RTX 4070', '内存', '32GB', '硬盘', '1TB'),
+   13999.00, 10, 0, '/assets/products/real/rog-strix-g16.jpg', NOW(), NOW()),
+  (5, 3, 'AIRPODS-PRO-2',
+   JSON_OBJECT('接口', 'USB-C', '版本', '第二代'),
+   1899.00, 80, 0, '/assets/products/real/airpods-pro-2.jpg', NOW(), NOW()),
+  (6, 4, 'HUAWEI-GT5-PRO-46',
+   JSON_OBJECT('表壳', '钛金属', '尺寸', '46mm'),
+   2488.00, 50, 0, '/assets/products/real/huawei-watch-gt5-pro.jpg', NOW(), NOW()),
+  (7, 5, 'LOGITECH-MX-MECH',
+   JSON_OBJECT('轴体', '矮轴机械', '连接', '三模'),
+   899.00, 90, 0, '/assets/products/real/logitech-mx-mechanical.jpg', NOW(), NOW()),
+  (8, 6, 'DELL-U2723QE',
+   JSON_OBJECT('尺寸', '27英寸', '分辨率', '4K'),
+   3999.00, 40, 0, '/assets/products/real/dell-u2723qe.jpg', NOW(), NOW()),
+  (9, 7, 'IPAD-AIR-M2-128',
+   JSON_OBJECT('芯片', 'M2', '存储', '128GB'),
+   4799.00, 65, 0, '/assets/products/real/ipad-air-m2.jpg', NOW(), NOW()),
+  (10, 8, 'SONY-A7C-II-BODY',
+   JSON_OBJECT('套装', '单机身', '传感器', '全画幅'),
+   13999.00, 25, 0, '/assets/products/real/sony-a7c-ii.jpg', NOW(), NOW()),
+  (11, 9, 'JBL-FLIP7-BLACK',
+   JSON_OBJECT('颜色', '黑色', '防护', 'IP68'),
+   999.00, 80, 0, '/assets/products/real/jbl-flip-7.jpg', NOW(), NOW()),
+  (12, 10, 'SONY-XM5-BLACK',
+   JSON_OBJECT('颜色', '黑色', '连接', '蓝牙多点'),
+   2899.00, 60, 0, '/assets/products/real/sony-wh1000xm5.jpg', NOW(), NOW()),
+  (13, 11, 'MX-MASTER-3S-GRAPHITE',
+   JSON_OBJECT('颜色', '石墨黑', '连接', '蓝牙/USB接收器'),
+   699.00, 120, 0, '/assets/products/real/logitech-mx-master-3s.jpg', NOW(), NOW()),
+  (14, 12, 'TPLINK-BE6500',
+   JSON_OBJECT('协议', 'Wi-Fi 7', '网口', '2.5G'),
+   599.00, 95, 0, '/assets/products/real/tplink-be6500.jpg', NOW(), NOW()),
+  (15, 13, 'KNOLL-SAARINEN-RED',
+   JSON_OBJECT('颜色', '红色', '类型', '会议椅'),
+   4999.00, 20, 0, '/assets/products/real/knoll-chair.webp', NOW(), NOW()),
+  (16, 14, 'DELONGHI-START',
+   JSON_OBJECT('类型', '全自动咖啡机', '奶泡', '支持'),
+   4499.00, 45, 0, '/assets/products/real/delonghi-magnifica-start.jpg', NOW(), NOW()),
+  (17, 15, 'STARBUCKS-MUG',
+   JSON_OBJECT('材质', '陶瓷', '容量', '约350ml'),
+   139.00, 200, 0, '/assets/products/real/starbucks-mug.jpg', NOW(), NOW()),
+  (18, 16, 'OSPREY-DAYLITE-PLUS',
+   JSON_OBJECT('容量', '20L', '颜色', '深蓝'),
+   699.00, 70, 0, '/assets/products/real/osprey-daylite-plus.jpg', NOW(), NOW()),
+  (19, 17, 'DECATHLON-DUMBBELL-20',
+   JSON_OBJECT('重量', '20kg', '类型', '可调节'),
+   399.00, 50, 0, '/assets/products/real/decathlon-dumbbell.jpg', NOW(), NOW()),
+  (20, 18, 'RAYBAN-RB2140',
+   JSON_OBJECT('镜框', '黑色', '镜片', '偏光'),
+   1290.00, 80, 0, '/assets/products/real/rayban-rb2140.jpg', NOW(), NOW());
+
+UPDATE product SET brand_id = CASE id
+  WHEN 1 THEN 1 WHEN 2 THEN 4 WHEN 3 THEN 1 WHEN 4 THEN 2
+  WHEN 5 THEN 9 WHEN 6 THEN 6 WHEN 7 THEN 1 WHEN 8 THEN 7
+  WHEN 9 THEN 8 WHEN 10 THEN 7 WHEN 11 THEN 9 WHEN 12 THEN 10
+  WHEN 13 THEN 11 WHEN 14 THEN 12 WHEN 15 THEN 13 WHEN 16 THEN 14
+  WHEN 17 THEN 15 WHEN 18 THEN 16
+  ELSE brand_id
+END
+WHERE id BETWEEN 1 AND 18;
+
+-- The product table stores the aggregate stock. Recompute it from SKUs so
+-- stock displays and order allocation cannot drift after repairs.
+UPDATE product p
+JOIN (
+  SELECT product_id, SUM(COALESCE(stock, 0)) AS sku_stock
+  FROM product_sku
+  GROUP BY product_id
+) s ON s.product_id = p.id
+SET p.stock = s.sku_stock,
+    p.update_time = NOW();

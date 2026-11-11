@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>注册 · 麒麟</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/qilin-theme.css?v=20261030-v3">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+
+  <main class="auth-page">
+    <section class="auth-shell">
+      <aside class="auth-art">
+        <a class="brand" href="/index.html">
+          <span class="brand-mark">麟</span>
+          <span class="brand-copy"><b>麒麟</b><small>QILIN SELECT</small></span>
+        </a>
+        <div>
+          <h2>加入 麒麟，<br>发现更多好物。</h2>
+          <p>注册后，购物车、订单和收货地址都会保存在你的账号下。</p>
+          <div class="auth-points">
+            <div class="auth-point"><i>01</i><span>邮箱账号，注册即可开始购物</span></div>
+            <div class="auth-point"><i>02</i><span>购物车和收货地址自动保存</span></div>
+            <div class="auth-point"><i>03</i><span>下单、支付、订单查询全流程在线完成</span></div>
+          </div>
+        </div>
+        <p style="font-size:11px;color:rgba(255,255,255,.65)">麒麟 微服务商城 · 演示项目</p>
+      </aside>
+
+      <div class="auth-form">
+        <h1>创建账号</h1>
+        <p class="auth-desc">填写昵称、邮箱和密码完成注册。</p>
+
+        <form id="register-form" novalidate>
+          <div class="field">
+            <label class="field-label" for="reg-name">昵称 <em>*</em></label>
+            <input class="input" id="reg-name" name="name" maxlength="30"
+                   autocomplete="nickname" placeholder="给自己起一个昵称" required>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="reg-mail">邮箱 <em>*</em></label>
+            <input class="input" id="reg-mail" name="mail" type="email" maxlength="128"
+                   autocomplete="email" placeholder="用于登录" required>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="reg-pwd">密码 <em>*</em></label>
+            <input class="input" id="reg-pwd" name="pwd" type="password" maxlength="64"
+                   autocomplete="new-password" placeholder="至少 8 位字符" required>
+          </div>
+
+          <div class="field">
+            <label class="field-label" for="reg-pwd2">确认密码 <em>*</em></label>
+            <input class="input" id="reg-pwd2" name="pwd2" type="password" maxlength="64"
+                   autocomplete="new-password" placeholder="再次输入密码" required>
+          </div>
+
+          <button class="btn btn-primary btn-block btn-lg" type="submit" id="register-btn">完成注册</button>
+        </form>
+
+        <p class="auth-switch">已有账号？<a id="to-login" href="/login.html">返回登录</a></p>
+        <div class="auth-note">
+          注册即表示你同意仅为学习演示使用本项目。本商城支付为模拟支付，不会产生真实扣款。
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container"><strong>麒麟</strong> · 注册信息仅用于本演示项目</div>
+  </footer>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/assets/api.js?v=20261030-v3"></script>
+  <script src="/assets/ui.js?v=20261030-v3"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var form = document.getElementById("register-form");
+      var submitBtn = document.getElementById("register-btn");
+      var redirect = UI.safeRedirect(UI.getQuery("redirect"), "/index.html");
+      var submitting = false;
+
+      async function submit(event) {
+        event.preventDefault();
+        if (submitting) return;
+        var name = document.getElementById("reg-name").value.trim();
+        var mail = document.getElementById("reg-mail").value.trim();
+        var pwd = document.getElementById("reg-pwd").value;
+        var pwd2 = document.getElementById("reg-pwd2").value;
+
+        if (!name) { UI.toast("请输入昵称", "warning"); return; }
+        if (!mail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(mail)) {
+          UI.toast("请输入正确的邮箱格式", "warning");
+          return;
+        }
+        if (!pwd || pwd.length < 8) {
+          UI.toast("密码至少需要 8 位字符", "warning");
+          return;
+        }
+        if (pwd !== pwd2) {
+          UI.toast("两次输入的密码不一致", "warning");
+          return;
+        }
+
+        submitting = true;
+        UI.setLoading(submitBtn, true, "注册中…");
+        try {
+          await API.auth.register({ mail: mail, pwd: pwd, name: name });
+          UI.flash("注册成功，请使用新账号登录", "success");
+          var loginUrl = "/login.html?mail=" + encodeURIComponent(mail);
+          if (UI.getQuery("redirect")) {
+            loginUrl += "&redirect=" + encodeURIComponent(UI.getQuery("redirect"));
+          }
+          location.href = loginUrl;
+        } catch (error) {
+          submitting = false;
+          UI.setLoading(submitBtn, false);
+        }
+      }
+
+      function init() {
+        UI.initNav("");
+        var loginLink = document.getElementById("to-login");
+        if (loginLink && UI.getQuery("redirect")) {
+          loginLink.href = "/login.html?redirect=" + encodeURIComponent(UI.getQuery("redirect"));
+        }
+        form.addEventListener("submit", submit);
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

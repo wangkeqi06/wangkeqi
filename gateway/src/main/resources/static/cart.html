@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>购物车 · 麒麟</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/qilin-theme.css?v=20261030-v3">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+
+  <main class="page">
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">购物车</h1>
+          <p class="page-desc">勾选想要的商品，统一结算更省心。</p>
+        </div>
+        <a class="btn btn-ghost" href="/index.html">← 继续购物</a>
+      </div>
+      <div id="cart-root">
+        <div class="panel"><div class="loading-state"><span class="spinner"></span><span>购物车加载中…</span></div></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container"><strong>麒麟</strong> · 购物车中的商品价格以下单时为准</div>
+  </footer>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/assets/api.js?v=20261030-v3"></script>
+  <script src="/assets/ui.js?v=20261030-v3"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var root = document.getElementById("cart-root");
+      var current = { items: [], totalNum: 0, checkedNum: 0, totalPrice: 0 };
+
+      function checkedTotal() {
+        var total = 0;
+        (current.items || []).forEach(function (item) {
+          if (!item.invalid && item.checked) {
+            total += Number(item.price || 0) * Number(item.num || 0);
+          }
+        });
+        return UI.roundMoney(total);
+      }
+
+      function itemHtml(item) {
+        var invalid = !!item.invalid;
+        var subtotal = Number(item.price || 0) * Number(item.num || 0);
+        var itemKey = item.itemKey || (item.productId + (item.skuId ? ":" + item.skuId : ""));
+        return '<div class="cart-item' + (invalid ? " invalid" : "") + '" data-item-key="' + UI.escape(itemKey) + '">' +
+          '<div class="cart-thumb-col">' +
+            '<label class="checkbox" title="' + (invalid ? "失效商品不可选择" : "选择商品") + '">' +
+              '<input type="checkbox" data-check="' + UI.escape(itemKey) + '"' +
+                (item.checked && !invalid ? " checked" : "") + (invalid ? " disabled" : "") + ">" +
+            "</label>" +
+          "</div>" +
+          '<div class="cart-product">' +
+            '<a class="cart-thumb" href="/product.html?id=' + encodeURIComponent(item.productId) + '">' +
+              UI.image(item.mainImg, item.name, "cart-img") + "</a>" +
+            "<div>" +
+              '<a class="cart-name" href="/product.html?id=' + encodeURIComponent(item.productId) + '">' +
+                UI.escape(item.name || "商品已失效") + "</a>" +
+              (invalid ? '<span class="cart-invalid-text">商品已下架或删除</span>' :
+                '<span class="cart-spec">' + UI.escape(UI.specs(item.specs) || "默认规格") + "</span>" +
+                '<span class="hint">库存 ' + UI.escape(item.stock == null ? "--" : item.stock) + "</span>") +
+            "</div>" +
+          "</div>" +
+          '<div class="cart-price"><span class="money">' + UI.money(item.price) + "</span></div>" +
+          '<div class="cart-qty">' +
+            '<div class="qty-control">' +
+              '<button type="button" data-minus="' + UI.escape(itemKey) + '"' +
+                (invalid || Number(item.num) <= 1 ? " disabled" : "") + ">−</button>" +
+              '<input type="text" value="' + UI.escape(item.num) + '" readonly aria-label="数量">' +
+              '<button type="button" data-plus="' + UI.escape(itemKey) + '"' +
+                (invalid || (item.stock != null && Number(item.num) >= Number(item.stock)) ? " disabled" : "") + ">＋</button>" +
+            "</div>" +
+          "</div>" +
+          '<div class="cart-sub"><span class="money">' + UI.money(subtotal) + "</span></div>" +
+          '<div class="cart-op"><button class="icon-btn" type="button" data-remove="' +
+            UI.escape(itemKey) + '" title="删除" aria-label="删除商品">🗑️</button></div>' +
+        "</div>";
+      }
+
+      function renderCart(data) {
+        current = {
+          items: (data && data.items) || [],
+          totalNum: Number(data && data.totalNum) || 0,
+          checkedNum: Number(data && data.checkedNum) || 0,
+          totalPrice: Number(data && data.totalPrice) || 0
+        };
+
+        var items = current.items;
+        if (!items.length) {
+          root.innerHTML = '<div class="card">' + UI.emptyState(
+            "🛒",
+            "购物车还是空的",
+            "去首页挑选几件喜欢的商品，再回来一起结算吧。",
+            '<a class="btn btn-primary btn-sm" href="/index.html">去逛逛</a>'
+          ) + "</div>";
+          UI.updateCartBadge(0);
+          return;
+        }
+
+        var validItems = items.filter(function (item) { return !item.invalid; });
+        var allChecked = validItems.length > 0 && validItems.every(function (item) { return item.checked; });
+        var checkedTotalValue = checkedTotal();
+
+        var html = '<div class="cart-layout">' +
+          '<section class="card cart-panel">' +
+            '<div class="cart-head">' +
+              '<div class="cart-thumb-col"></div>' +
+              '<div class="col-product">商品信息</div>' +
+              '<div class="col-price">单价</div>' +
+              '<div class="col-qty">数量</div>' +
+              '<div class="col-sub">小计</div>' +
+              '<div class="col-op">操作</div>' +
+            "</div>" +
+            '<div id="cart-items">' + items.map(itemHtml).join("") + "</div>" +
+            '<div class="cart-tools">' +
+              '<label class="checkbox"><input type="checkbox" id="check-all"' +
+                (allChecked ? " checked" : "") + '><span>全选</span></label>' +
+              '<button class="btn btn-ghost btn-sm" type="button" id="clear-cart">清空购物车</button>' +
+            "</div>" +
+          "</section>" +
+          '<aside class="card cart-summary">' +
+            '<h2 class="summary-title">结算信息</h2>' +
+            '<div class="summary-row"><span>商品总数</span><strong>' + current.totalNum + " 件</strong></div>" +
+            '<div class="summary-row"><span>已选数量</span><strong id="summary-checked">' + current.checkedNum + " 件</strong></div>" +
+            '<div class="summary-row"><span>运费</span><strong>免运费</strong></div>' +
+            '<div class="summary-total"><span>合计（已选）</span><span class="money" id="summary-total">' +
+              UI.money(current.checkedNum > 0 ? checkedTotalValue : 0) + "</span></div>" +
+            '<button class="btn btn-primary btn-block" type="button" id="checkout-btn"' +
+              (current.checkedNum > 0 ? "" : " disabled") + ">去结算" +
+              (current.checkedNum > 0 ? "（" + current.checkedNum + "）" : "") + "</button>" +
+            '<p class="hint text-center mt-12">实际金额以确认订单页为准</p>' +
+          "</aside>" +
+        "</div>";
+
+        root.innerHTML = html;
+        UI.updateCartBadge(current.totalNum);
+        bindEvents(allChecked);
+      }
+
+      function findItem(itemKey) {
+        return current.items.find(function (item) {
+          var key = item.itemKey || (item.productId + (item.skuId ? ":" + item.skuId : ""));
+          return String(key) === String(itemKey);
+        });
+      }
+
+      async function withItemBusy(button, fn) {
+        if (!button || button.disabled) return;
+        button.disabled = true;
+        var old = button.textContent;
+        button.textContent = "…";
+        try {
+          await fn();
+        } finally {
+          if (button.parentNode) {
+            button.textContent = old;
+            button.disabled = false;
+          }
+        }
+      }
+
+      async function changeNum(button, delta) {
+        var item = findItem(button.getAttribute(delta > 0 ? "data-plus" : "data-minus"));
+        if (!item) return;
+        var next = Number(item.num) + delta;
+        if (next < 1) {
+          UI.toast("数量不能少于 1 件", "warning");
+          return;
+        }
+        if (item.stock != null && next > Number(item.stock)) {
+          UI.toast("已达到库存上限", "warning");
+          return;
+        }
+        await withItemBusy(button, async function () {
+          try {
+            await API.cart.updateNum(button.getAttribute(delta > 0 ? "data-plus" : "data-minus"), next);
+            await loadCart();
+          } catch (e) {
+            // api.js 已提示
+          }
+        });
+      }
+
+      async function removeItem(button) {
+        var item = findItem(button.getAttribute("data-remove"));
+        if (!item) return;
+        if (!window.confirm("确定从购物车删除「" + (item.name || "该商品") + "」吗？")) return;
+        await withItemBusy(button, async function () {
+          try {
+            await API.cart.remove(button.getAttribute("data-remove"));
+            UI.toast("已删除商品", "success");
+            await loadCart();
+          } catch (e) {
+            // api.js 已提示
+          }
+        });
+      }
+
+      async function toggleChecked(checkbox) {
+        var item = findItem(checkbox.getAttribute("data-check"));
+        if (!item) return;
+        checkbox.disabled = true;
+        try {
+          await API.cart.updateChecked(checkbox.getAttribute("data-check"), checkbox.checked);
+          await loadCart();
+        } catch (e) {
+          checkbox.checked = !checkbox.checked;
+          checkbox.disabled = false;
+        }
+      }
+
+      async function toggleAll(checkbox) {
+        var validItems = current.items.filter(function (item) { return !item.invalid; });
+        if (!validItems.length) {
+          checkbox.checked = false;
+          return;
+        }
+        checkbox.disabled = true;
+        var target = checkbox.checked;
+        try {
+          await Promise.all(validItems.map(function (item) {
+            if (!!item.checked === target) return Promise.resolve();
+            var key = item.itemKey || (item.productId + (item.skuId ? ":" + item.skuId : ""));
+            return API.cart.updateChecked(key, target);
+          }));
+          await loadCart();
+        } catch (e) {
+          checkbox.disabled = false;
+          await loadCart();
+        }
+      }
+
+      function bindEvents(allChecked) {
+        var checkAll = document.getElementById("check-all");
+        if (checkAll) {
+          checkAll.indeterminate = !allChecked && current.items.some(function (item) {
+            return !item.invalid && item.checked;
+          });
+          checkAll.addEventListener("change", function () {
+            toggleAll(checkAll);
+          });
+        }
+
+        document.getElementById("cart-items").addEventListener("change", function (event) {
+          var checkbox = event.target.closest("[data-check]");
+          if (checkbox && !checkbox.disabled) {
+            toggleChecked(checkbox);
+          }
+        });
+
+        document.getElementById("cart-items").addEventListener("click", function (event) {
+          var minus = event.target.closest("[data-minus]");
+          if (minus && !minus.disabled) {
+            changeNum(minus, -1);
+            return;
+          }
+          var plus = event.target.closest("[data-plus]");
+          if (plus && !plus.disabled) {
+            changeNum(plus, 1);
+            return;
+          }
+          var remove = event.target.closest("[data-remove]");
+          if (remove) {
+            removeItem(remove);
+          }
+        });
+
+        document.getElementById("clear-cart").addEventListener("click", async function () {
+          if (!window.confirm("确定清空购物车吗？此操作不可撤销。")) return;
+          var btn = this;
+          UI.setLoading(btn, true, "清空中…");
+          try {
+            await API.cart.clear();
+            UI.toast("购物车已清空", "success");
+            await loadCart();
+          } catch (e) {
+            UI.setLoading(btn, false);
+          }
+        });
+
+        document.getElementById("checkout-btn").addEventListener("click", function () {
+          if (current.checkedNum <= 0) {
+            UI.toast("请先勾选要结算的商品", "warning");
+            return;
+          }
+          var checked = current.items.filter(function (item) {
+            return item.checked && !item.invalid;
+          });
+          if (!checked.length) {
+            UI.toast("没有可结算的商品", "warning");
+            return;
+          }
+          location.href = "/checkout.html?mode=cart";
+        });
+      }
+
+      async function loadCart() {
+        root.innerHTML = '<div class="panel">' + UI.loadingState("购物车加载中…") + "</div>";
+        try {
+          var data = await API.cart.list();
+          renderCart(data);
+        } catch (error) {
+          root.innerHTML = '<div class="card">' + UI.errorState(error.message || "购物车加载失败", "retry-cart") + "</div>";
+          var retry = document.getElementById("retry-cart");
+          if (retry) retry.addEventListener("click", loadCart);
+        }
+      }
+
+      function init() {
+        UI.initNav("cart");
+        if (!UI.requireLogin()) return;
+        loadCart();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+# Shared runtime configuration.
+# Secrets and machine-specific endpoints belong in config/.env (see .env.example).
+
+ip: ${SHOP_IP:127.0.0.1}
+
+qilin:
+  jwt:
+    secret: ${JWT_SECRET:qilin-dev-jwt-secret-at-least-32-bytes-long}
+    expire-days: 7
+    prefix: qilin
+  internal:
+    token: ${INTERNAL_TOKEN:qilin-dev-internal-token}
+
+logging:
+  level:
+    root: INFO
+  pattern:
+    # [%X{traceId:-}] 是网关透传下来的链路 ID，排查问题时用它串起一次请求
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%X{traceId:-}] %logger{40} - %msg%n"
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

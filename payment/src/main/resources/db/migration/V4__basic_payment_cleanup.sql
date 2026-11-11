@@ -1,0 +1,11 @@
+ALTER TABLE payment_order
+    DROP INDEX idx_payment_refund,
+    DROP INDEX idx_payment_reconcile,
+    DROP COLUMN refund_status,
+    DROP COLUMN refund_no,
+    DROP COLUMN refund_amount,
+    DROP COLUMN refund_time,
+    DROP COLUMN refund_error,
+    DROP COLUMN reconcile_count,
+    DROP COLUMN last_reconcile_time,
+    DROP COLUMN third_trade_no;

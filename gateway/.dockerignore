@@ -1,0 +1,7 @@
+.git
+.idea
+src/test
+target/classes
+target/generated-sources
+target/maven-status
+target/*.original

@@ -1,0 +1,63 @@
+# =====================================================================
+# 网关 gateway（端口 8080）—— 系统唯一入口
+#
+# 打开 http://localhost:8080 就是商城首页（静态页由网关托管）
+# 所有 /api/** 请求在这里被路由到对应微服务
+# =====================================================================
+server:
+  port: 8080
+
+spring:
+  application:
+    name: gateway
+
+  config:
+    import:
+      - optional:file:../../config/application-shared.yml
+      - optional:file:../config/application-shared.yml
+      - optional:file:config/application-shared.yml
+
+  cloud:
+    gateway:
+      # 基础开发环境直接使用固定本机地址，不依赖注册中心。
+      routes:
+        - id: user-service
+          uri: ${USER_SERVICE_URL:http://127.0.0.1:8000}
+          predicates:
+            - Path=/api/user/**
+        - id: product-service
+          uri: ${PRODUCT_SERVICE_URL:http://127.0.0.1:8001}
+          predicates:
+            - Path=/api/product/**
+        - id: order-service
+          uri: ${ORDER_SERVICE_URL:http://127.0.0.1:8002}
+          predicates:
+            - Path=/api/order/**
+        - id: payment-service
+          uri: ${PAYMENT_SERVICE_URL:http://127.0.0.1:9003}
+          predicates:
+            - Path=/api/payment/**
+
+  # 静态资源：classpath:/static 下的 html/css/js 直接由网关返回
+  web:
+    resources:
+      static-locations: classpath:/static/
+      cache:
+        period: 0
+
+qilin:
+  cors:
+    # 多个来源用英文逗号分隔；上线后只保留正式域名。
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://${ip}:8080}
+logging:
+  level:
+    org.springframework.cloud.gateway: INFO
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never

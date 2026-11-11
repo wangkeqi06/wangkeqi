@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>确认订单 · 麒麟</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/qilin-theme.css?v=20261030-v3">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+
+  <main class="page">
+    <div class="container">
+      <div class="page-head">
+        <div>
+          <h1 class="page-title">确认订单</h1>
+          <p class="page-desc">核对收货信息与商品清单后提交订单。</p>
+        </div>
+        <a class="btn btn-ghost" href="/cart.html">← 返回购物车</a>
+      </div>
+      <div id="checkout-root">
+        <div class="panel"><div class="loading-state"><span class="spinner"></span><span>订单信息加载中…</span></div></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container"><strong>麒麟</strong> · 提交订单后请在 15 分钟内完成支付</div>
+  </footer>
+
+  <!-- 新增地址弹窗（多个页面复用相似结构，此处独立于动态区域，避免被重渲染） -->
+  <div class="modal-backdrop" id="address-modal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="address-modal-title">
+      <div class="modal-head">
+        <h2 id="address-modal-title">新增收货地址</h2>
+        <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+      </div>
+      <form id="address-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="addr-name">收货人 <em>*</em></label>
+              <input class="input" id="addr-name" name="receiveName" maxlength="30" placeholder="请输入收货人姓名" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-phone">手机号 <em>*</em></label>
+              <input class="input" id="addr-phone" name="phone" maxlength="20" inputmode="tel" placeholder="请输入手机号" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-province">省份 <em>*</em></label>
+              <input class="input" id="addr-province" name="province" maxlength="30" placeholder="例如：广东省" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-city">城市 <em>*</em></label>
+              <input class="input" id="addr-city" name="city" maxlength="30" placeholder="例如：深圳市" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-region">区县 <em>*</em></label>
+              <input class="input" id="addr-region" name="region" maxlength="30" placeholder="例如：南山区" required>
+            </div>
+            <div class="field">
+              <label class="field-label">设为默认</label>
+              <label class="checkbox" style="height:42px">
+                <input type="checkbox" id="addr-default"> 设为默认收货地址
+              </label>
+            </div>
+            <div class="field full">
+              <label class="field-label" for="addr-detail">详细地址 <em>*</em></label>
+              <input class="input" id="addr-detail" name="detailAddress" maxlength="120"
+                     placeholder="街道、门牌号、楼栋房间号等" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn btn-primary" type="submit" id="save-address-btn">保存地址</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/assets/api.js?v=20261030-v3"></script>
+  <script src="/assets/ui.js?v=20261030-v3"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      // 防重复提交交易码：整个确认页只生成一次，失败重试也继续复用
+      var tradeNo = "T" + Date.now() + Math.floor(Math.random() * 900000 + 100000);
+      var root = document.getElementById("checkout-root");
+      var mode = UI.getQuery("mode") === "buy" ? "buy" : "cart";
+      var items = [];
+      var addresses = [];
+      var selectedAddressId = null;
+      var addressLoadFailed = false;
+      var submitting = false;
+
+      function totalAmount() {
+        return UI.roundMoney(items.reduce(function (sum, item) {
+          return sum + Number(item.price || 0) * Number(item.num || 0);
+        }, 0));
+      }
+
+      function payAmount() {
+        return totalAmount();
+      }
+
+      function addressText(address) {
+        return [address.province, address.city, address.region, address.detailAddress]
+          .filter(Boolean).join(" ");
+      }
+
+      /** 选择结算 SKU：优先选价格最低且库存足够的规格 */
+      function chooseSku(product, num) {
+        var skus = (product && product.skus) || [];
+        if (!skus.length) return null;
+        var enough = skus.filter(function (sku) { return Number(sku.stock || 0) >= num; });
+        if (enough.length) {
+          enough.sort(function (a, b) { return Number(a.price || 0) - Number(b.price || 0); });
+          return enough[0];
+        }
+        var sorted = skus.slice().sort(function (a, b) {
+          return Number(b.stock || 0) - Number(a.stock || 0);
+        });
+        return sorted[0] || null;
+      }
+
+      async function loadBuyItems() {
+        var productId = UI.getQuery("productId");
+        var skuId = UI.getQuery("skuId");
+        var num = Math.max(1, parseInt(UI.getQuery("num"), 10) || 1);
+        if (!productId || !/^\d+$/.test(productId)) {
+          throw new Error("缺少商品编号，请从商品详情页重新购买");
+        }
+        var product = await API.product.detail(productId);
+        if (!product) throw new Error("商品不存在或已删除");
+        if (Number(product.status) !== 1) throw new Error("商品已下架，无法购买");
+        var sku = (product.skus || []).find(function (item) {
+          return String(item.id) === String(skuId);
+        });
+        if (!sku) throw new Error("所选规格不存在，请返回商品详情重新选择");
+        if (Number(sku.stock || 0) < num) throw new Error("库存不足，当前仅剩 " + (sku.stock || 0) + " 件");
+        items = [{
+          productId: product.id,
+          skuId: sku.id,
+          num: num,
+          name: product.name,
+          mainImg: product.mainImg,
+          price: Number(sku.price != null ? sku.price : product.price) || 0,
+          specs: UI.specs(sku.specs) || "默认规格",
+          source: "buy"
+        }];
+      }
+
+      async function loadCartItems() {
+        var cart = await API.cart.list();
+        var checked = ((cart && cart.items) || []).filter(function (item) {
+          return item.checked && !item.invalid;
+        });
+        if (!checked.length) {
+          throw new Error("没有勾选可结算的商品，请返回购物车选择");
+        }
+
+        var results = await Promise.allSettled(checked.map(function (item) {
+          return API.product.detail(item.productId);
+        }));
+        var failed = 0;
+        items = [];
+        results.forEach(function (result, index) {
+          var cartItem = checked[index];
+          if (result.status !== "fulfilled" || !result.value) {
+            failed++;
+            return;
+          }
+          var product = result.value;
+          if (Number(product.status) !== 1) {
+            failed++;
+            return;
+          }
+          var sku = (product.skus || []).find(function (item) {
+            return String(item.id) === String(cartItem.skuId);
+          }) || chooseSku(product, Number(cartItem.num) || 1);
+          if (!sku) {
+            failed++;
+            return;
+          }
+          items.push({
+            productId: product.id,
+            skuId: sku.id,
+            num: Number(cartItem.num) || 1,
+            name: product.name,
+            mainImg: product.mainImg,
+            price: Number(sku.price != null ? sku.price : product.price) || 0,
+            specs: UI.specs(sku.specs) || "默认规格",
+            stock: Number(sku.stock || 0),
+            itemKey: cartItem.itemKey,
+            source: "cart"
+          });
+        });
+
+        if (!items.length) {
+          throw new Error("勾选的商品暂时无法结算，请返回购物车刷新后重试");
+        }
+        if (failed > 0) {
+          UI.toast("有 " + failed + " 件商品已失效，已从本次结算中移除", "warning");
+        }
+      }
+
+      function renderAddressSection() {
+        if (addressLoadFailed) {
+          return '<div class="empty-inline">地址加载失败，<button class="btn btn-soft btn-sm" type="button" id="retry-address">重试</button></div>';
+        }
+        if (!addresses.length) {
+          return '<div class="add-address-card" id="empty-add-address" role="button" tabindex="0">' +
+            "<strong>＋</strong><span>还没有收货地址，点击新增</span></div>";
+        }
+        var html = '<div class="address-list">' + addresses.map(function (address) {
+          var selected = String(address.id) === String(selectedAddressId);
+          return '<label class="address-option' + (selected ? " selected" : "") + '">' +
+            '<input type="radio" name="address" value="' + UI.escape(address.id) + '"' +
+              (selected ? " checked" : "") + ">" +
+            '<div class="address-option-body">' +
+              '<div class="address-person">' + UI.escape(address.receiveName) +
+                "<span>" + UI.escape(address.phone) + "</span>" +
+                (Number(address.defaultStatus) === 1 ? '<span class="tag tag-red">默认</span>' : "") +
+              "</div>" +
+              '<div class="address-text">' + UI.escape(addressText(address)) + "</div>" +
+            "</div></label>";
+        }).join("") + "</div>" +
+        '<button class="btn btn-ghost btn-sm mt-12" type="button" id="add-address-btn">＋ 新增地址</button>';
+        return html;
+      }
+
+      function renderItemsSection() {
+        return '<div>' + items.map(function (item) {
+          return '<div class="checkout-item">' +
+            '<div class="checkout-thumb">' + UI.image(item.mainImg, item.name, "checkout-img") + "</div>" +
+            '<div class="checkout-item-main">' +
+              '<div class="checkout-item-name">' + UI.escape(item.name || "未命名商品") + "</div>" +
+              '<div class="checkout-item-spec">规格：' + UI.escape(item.specs || "默认规格") +
+                " · 数量 × " + UI.escape(item.num) + "</div>" +
+            "</div>" +
+            '<div class="checkout-item-price"><span>' + UI.money(item.price) + " × " + item.num + "</span>" +
+              '<strong class="money">' + UI.money(Number(item.price) * Number(item.num)) + "</strong></div>" +
+          "</div>";
+        }).join("") + "</div>";
+      }
+
+      function renderCheckout() {
+        var address = addresses.find(function (item) {
+          return String(item.id) === String(selectedAddressId);
+        });
+        var total = totalAmount();
+        var payable = payAmount();
+
+        root.innerHTML = '<div class="checkout-layout">' +
+          '<div class="checkout-main">' +
+            '<section class="card section-block">' +
+              '<div class="section-head"><h2 class="section-title"><span class="step">1</span>收货地址</h2>' +
+                (addresses.length ? '<button class="btn btn-ghost btn-sm" type="button" id="add-address-top">＋ 新增地址</button>' : "") +
+              "</div>" +
+              renderAddressSection() +
+              (address ? '<div class="hint mt-8">当前收货人：' + UI.escape(address.receiveName) +
+                " · " + UI.escape(address.phone) + "</div>" : "") +
+            "</section>" +
+            '<section class="card section-block">' +
+              '<div class="section-head"><h2 class="section-title"><span class="step">2</span>商品清单</h2>' +
+                '<span class="tag tag-gray">共 ' + items.reduce(function (n, it) { return n + Number(it.num); }, 0) + " 件</span>" +
+              "</div>" +
+              (mode === "cart"
+                ? '<div class="tag tag-blue" style="margin-bottom:12px">购物车按商品结算，系统已自动匹配可售规格</div>'
+                : "") +
+              renderItemsSection() +
+            "</section>" +
+          "</div>" +
+          '<aside class="checkout-aside">' +
+            '<div class="card summary-card">' +
+              '<h2 class="summary-title">金额明细</h2>' +
+              '<div class="summary-row"><span>商品总额</span><strong>' + UI.money(total) + "</strong></div>" +
+              '<div class="summary-row"><span>运费</span><strong>免运费</strong></div>' +
+              '<div class="summary-total"><span>应付金额</span><span class="money">' + UI.money(payable) + "</span></div>" +
+              '<button class="btn btn-primary btn-block btn-lg" type="button" id="submit-order-btn"' +
+                (!address || !items.length || submitting ? " disabled" : "") + ">提交订单</button>" +
+              '<p class="hint text-center mt-12">提交后请在 15 分钟内完成支付</p>' +
+            "</div>" +
+            '<div class="card panel" style="padding:16px">' +
+              '<div class="hint">交易安全提示</div>' +
+              '<p class="hint" style="margin:7px 0 0">订单提交后金额与库存由后端重新校验。请勿关闭页面或重复提交。</p>' +
+            "</div>" +
+          "</aside>" +
+        "</div>";
+
+        bindCheckoutEvents();
+      }
+
+      function openAddressModal() {
+        var form = document.getElementById("address-form");
+        if (form) form.reset();
+        var defaultBox = document.getElementById("addr-default");
+        if (defaultBox) defaultBox.checked = addresses.length === 0;
+        UI.openModal("address-modal");
+      }
+
+      async function reloadAddresses(selectId) {
+        try {
+          addresses = await API.address.list();
+          addressLoadFailed = false;
+          if (selectId) {
+            selectedAddressId = selectId;
+          } else {
+            var exists = addresses.some(function (item) {
+              return String(item.id) === String(selectedAddressId);
+            });
+            if (!exists) {
+              var def = addresses.find(function (item) { return Number(item.defaultStatus) === 1; });
+              selectedAddressId = def ? def.id : (addresses[0] ? addresses[0].id : null);
+            }
+          }
+        } catch (e) {
+          addressLoadFailed = true;
+          UI.toast("收货地址加载失败", "error");
+        }
+      }
+
+      function bindCheckoutEvents() {
+        var addTop = document.getElementById("add-address-top");
+        if (addTop) addTop.addEventListener("click", openAddressModal);
+        var emptyAdd = document.getElementById("empty-add-address");
+        if (emptyAdd) {
+          emptyAdd.addEventListener("click", openAddressModal);
+          emptyAdd.addEventListener("keydown", function (event) {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              openAddressModal();
+            }
+          });
+        }
+        var retryAddress = document.getElementById("retry-address");
+        if (retryAddress) {
+          retryAddress.addEventListener("click", async function () {
+            UI.setLoading(retryAddress, true, "加载中…");
+            await reloadAddresses();
+            renderCheckout();
+          });
+        }
+
+        var addressList = document.querySelector(".address-list");
+        if (addressList) {
+          addressList.addEventListener("change", function (event) {
+            var radio = event.target.closest('input[name="address"]');
+            if (!radio) return;
+            selectedAddressId = radio.value;
+            renderCheckout();
+          });
+        }
+
+        var submitBtn = document.getElementById("submit-order-btn");
+        if (submitBtn) submitBtn.addEventListener("click", submitOrder);
+      }
+
+      async function submitOrder() {
+        if (submitting) return;
+        if (!selectedAddressId) {
+          UI.toast("请先选择收货地址", "warning");
+          openAddressModal();
+          return;
+        }
+        if (!items.length) {
+          UI.toast("没有可结算的商品", "warning");
+          return;
+        }
+        var addressExists = addresses.some(function (item) {
+          return String(item.id) === String(selectedAddressId);
+        });
+        if (!addressExists) {
+          UI.toast("收货地址已失效，请重新选择", "warning");
+          return;
+        }
+
+        submitting = true;
+        var btn = document.getElementById("submit-order-btn");
+        UI.setLoading(btn, true, "提交中…");
+        var payload = {
+          // 同一个 tradeNo 在页面生命周期内复用，后端据此拦截重复提交
+          tradeNo: tradeNo,
+          addressId: Number(selectedAddressId),
+          items: items.map(function (item) {
+            return {
+              productId: Number(item.productId),
+              skuId: Number(item.skuId),
+              num: Number(item.num)
+            };
+          })
+        };
+        try {
+          var result = await API.order.create(payload);
+          if (!result || !result.orderNo) {
+            throw new Error("订单创建成功但未返回订单号，请到我的订单查看");
+          }
+          if (mode === "cart") {
+            await Promise.allSettled(items.filter(function (item) {
+              return item.source === "cart" && item.itemKey;
+            }).map(function (item) {
+              return API.cart.remove(item.itemKey);
+            }));
+            UI.refreshCartBadge();
+          }
+          UI.flash("订单提交成功，请在 15 分钟内完成支付", "success");
+          location.href = "/order.html?orderNo=" + encodeURIComponent(result.orderNo);
+        } catch (error) {
+          submitting = false;
+          UI.setLoading(btn, false);
+          if (error && error.message) {
+            UI.toast(error.message, "error");
+          }
+        }
+      }
+
+      async function saveAddress(event) {
+        event.preventDefault();
+        var form = event.target;
+        var data = {
+          receiveName: (form.receiveName.value || "").trim(),
+          phone: (form.phone.value || "").trim(),
+          province: (form.province.value || "").trim(),
+          city: (form.city.value || "").trim(),
+          region: (form.region.value || "").trim(),
+          detailAddress: (form.detailAddress.value || "").trim(),
+          defaultStatus: document.getElementById("addr-default").checked ? 1 : 0
+        };
+        if (!data.receiveName || !data.phone || !data.province || !data.city || !data.region || !data.detailAddress) {
+          UI.toast("请把收货地址填写完整", "warning");
+          return;
+        }
+        if (!/^[0-9+\-\s]{6,20}$/.test(data.phone)) {
+          UI.toast("请输入正确的手机号", "warning");
+          return;
+        }
+        var btn = document.getElementById("save-address-btn");
+        UI.setLoading(btn, true, "保存中…");
+        try {
+          var newId = await API.address.add(data);
+          UI.setLoading(btn, false);
+          UI.closeModal("address-modal");
+          UI.toast("收货地址已保存", "success");
+          await reloadAddresses(newId);
+          renderCheckout();
+        } catch (error) {
+          UI.setLoading(btn, false);
+        }
+      }
+
+      async function loadCheckout() {
+        root.innerHTML = '<div class="panel"><div class="loading-state"><span class="spinner"></span><span>订单信息加载中…</span></div></div>';
+        try {
+          if (mode === "buy") {
+            await loadBuyItems();
+          } else {
+            await loadCartItems();
+          }
+        } catch (error) {
+          root.innerHTML = '<div class="card">' + UI.emptyState(
+            "🧾",
+            "暂时无法结算",
+            error.message || "商品信息加载失败，请返回购物车重试。",
+            '<a class="btn btn-primary btn-sm" href="/cart.html">返回购物车</a>'
+          ) + "</div>";
+          return;
+        }
+
+        var results = await Promise.allSettled([API.address.list()]);
+        if (results[0].status === "fulfilled") {
+          addresses = Array.isArray(results[0].value) ? results[0].value : [];
+          var def = addresses.find(function (item) { return Number(item.defaultStatus) === 1; });
+          selectedAddressId = def ? def.id : (addresses[0] ? addresses[0].id : null);
+        } else {
+          addresses = [];
+          addressLoadFailed = true;
+        }
+        renderCheckout();
+      }
+
+      function init() {
+        UI.initNav("");
+        if (!UI.requireLogin()) return;
+        document.getElementById("address-form").addEventListener("submit", saveAddress);
+        loadCheckout();
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>

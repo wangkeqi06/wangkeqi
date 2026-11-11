@@ -1,0 +1,109 @@
+package com.qilin.user.controller;
+
+
+import com.qilin.common.utils.JsonData;
+import com.qilin.common.vo.LoginUser;
+import com.qilin.user.dto.UserDto;
+import com.qilin.user.service.UserService;
+import com.qilin.user.vo.UserVo;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseCookie;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_UNREGISTER;
+
+/**
+ * 用户接口
+ *
+ * URL 里的 v1 是版本号的习惯写法：以后接口不兼容地改动时可以加 v2，
+ * 老前端继续用 v1，不至于一升级全部瘫痪。
+ */
+@RestController
+@RequestMapping("api/user/v1")
+public class UserController {
+
+    @Autowired
+    private UserService userService;
+
+    @Value("${qilin.cookie.secure:false}")
+    private boolean secureCookie;
+
+    /**
+     * 注册
+     */
+    @PostMapping("register")
+    public JsonData register(@RequestBody UserDto userDto) {
+        return userService.register(userDto);
+    }
+
+    /**
+     * 登录
+     *
+     * 登录成功后返回 token，前端后面的每个请求都把它放进请求头 Authorization，
+     * 由 LoginInterceptor 统一校验。
+     */
+    @PostMapping("login")
+    public JsonData login(@RequestBody LoginUser loginUser, HttpServletResponse response) {
+        JsonData result = userService.login(loginUser);
+        if (result.getCode() == 200 && result.getData() instanceof String token) {
+            writeAuthCookie(response, token);
+        }
+        return result;
+    }
+
+    /**
+     * 当前登录用户的信息（需要登录）
+     */
+    @GetMapping("/info")
+    public JsonData info() {
+        UserVo info = userService.info();
+        if (info != null) {
+            return JsonData.ok(info);
+        }
+        return JsonData.error(ACCOUNT_UNREGISTER);
+    }
+
+    /**
+     * 退出登录
+     *
+     * 把当前 token 加进黑名单：JWT 本身没法"撤销"，只能靠黑名单让它在过期前失效。
+     * 需要登录（拦截器已经校验过 token），所以这里能安全地拿到 Authorization 头。
+     */
+    @PostMapping("logout")
+    public JsonData logout(@RequestHeader(value = "Authorization", required = false) String token,
+                           HttpServletResponse response) {
+        clearAuthCookie(response);
+        return userService.logout(token);
+    }
+
+    private void writeAuthCookie(HttpServletResponse response, String token) {
+        ResponseCookie cookie = ResponseCookie.from("qilin_token", token)
+                .httpOnly(true)
+                .secure(secureCookie)
+                .sameSite("Lax")
+                .path("/")
+                .maxAge(java.time.Duration.ofDays(7))
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+    private void clearAuthCookie(HttpServletResponse response) {
+        ResponseCookie cookie = ResponseCookie.from("qilin_token", "")
+                .httpOnly(true)
+                .secure(secureCookie)
+                .sameSite("Lax")
+                .path("/")
+                .maxAge(0)
+                .build();
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+    }
+
+}

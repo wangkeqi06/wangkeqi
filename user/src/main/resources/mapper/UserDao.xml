@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.qilin.user.dao.UserDao">
+
+    <resultMap type="com.qilin.user.entity.User" id="UserMap">
+        <result property="id" column="id" jdbcType="BIGINT"/>
+        <result property="name" column="name" jdbcType="VARCHAR"/>
+        <result property="pwd" column="pwd" jdbcType="VARCHAR"/>
+        <result property="headImg" column="head_img" jdbcType="VARCHAR"/>
+        <result property="slogan" column="slogan" jdbcType="VARCHAR"/>
+        <result property="sex" column="sex" jdbcType="INTEGER"/>
+        <result property="points" column="points" jdbcType="INTEGER"/>
+        <result property="role" column="role" jdbcType="INTEGER"/>
+        <result property="createTime" column="create_time" jdbcType="TIMESTAMP"/>
+        <result property="mail" column="mail" jdbcType="VARCHAR"/>
+        <result property="secret" column="secret" jdbcType="VARCHAR"/>
+    </resultMap>
+
+    <!-- 批量插入 -->
+    <insert id="insertBatch" keyProperty="id" useGeneratedKeys="true">
+        insert into `user`(name, pwd, head_img, slogan, sex, points, role, create_time, mail, secret)
+        values
+        <foreach collection="entities" item="entity" separator=",">
+            (#{entity.name}, #{entity.pwd}, #{entity.headImg}, #{entity.slogan}, #{entity.sex}, #{entity.points},
+            #{entity.role}, #{entity.createTime}, #{entity.mail}, #{entity.secret})
+        </foreach>
+    </insert>
+
+    <!-- 批量插入或按主键更新 -->
+    <insert id="insertOrUpdateBatch" keyProperty="id" useGeneratedKeys="true">
+        insert into `user`(name, pwd, head_img, slogan, sex, points, role, create_time, mail, secret)
+        values
+        <foreach collection="entities" item="entity" separator=",">
+            (#{entity.name}, #{entity.pwd}, #{entity.headImg}, #{entity.slogan}, #{entity.sex}, #{entity.points},
+            #{entity.role}, #{entity.createTime}, #{entity.mail}, #{entity.secret})
+        </foreach>
+        on duplicate key update
+        name = values(name), pwd = values(pwd), head_img = values(head_img), slogan = values(slogan),
+        sex = values(sex), points = values(points), role = values(role), create_time = values(create_time),
+        mail = values(mail), secret = values(secret)
+    </insert>
+
+</mapper>

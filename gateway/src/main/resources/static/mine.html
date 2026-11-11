@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>个人中心 · 麒麟</title>
+  <link rel="stylesheet" href="/assets/app.css">
+  <link rel="stylesheet" href="/assets/qilin-theme.css">
+</head>
+<body>
+  <header class="site-header" id="site-header"></header>
+
+  <main class="page">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="面包屑">
+        <a href="/index.html">首页</a><span>/</span><span>个人中心</span>
+      </nav>
+      <div id="mine-root">
+        <div class="panel"><div class="loading-state"><span class="spinner"></span><span>个人中心加载中…</span></div></div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container"><strong>麒麟</strong> · 管理账号与收货地址</div>
+  </footer>
+
+  <div class="modal-backdrop" id="address-modal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="address-modal-title">
+      <div class="modal-head">
+        <h2 id="address-modal-title">新增收货地址</h2>
+        <button class="modal-close" type="button" data-modal-close aria-label="关闭">×</button>
+      </div>
+      <form id="address-form">
+        <div class="modal-body">
+          <div class="form-grid">
+            <div class="field">
+              <label class="field-label" for="addr-name">收货人 <em>*</em></label>
+              <input class="input" id="addr-name" name="receiveName" maxlength="30" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-phone">手机号 <em>*</em></label>
+              <input class="input" id="addr-phone" name="phone" maxlength="20" inputmode="tel" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-province">省份 <em>*</em></label>
+              <input class="input" id="addr-province" name="province" maxlength="30" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-city">城市 <em>*</em></label>
+              <input class="input" id="addr-city" name="city" maxlength="30" required>
+            </div>
+            <div class="field">
+              <label class="field-label" for="addr-region">区县 <em>*</em></label>
+              <input class="input" id="addr-region" name="region" maxlength="30" required>
+            </div>
+            <div class="field">
+              <label class="field-label">设为默认</label>
+              <label class="checkbox" style="height:42px">
+                <input type="checkbox" id="addr-default"> 设为默认收货地址
+              </label>
+            </div>
+            <div class="field full">
+              <label class="field-label" for="addr-detail">详细地址 <em>*</em></label>
+              <input class="input" id="addr-detail" name="detailAddress" maxlength="120" required>
+            </div>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn btn-primary" type="submit" id="save-address-btn">保存地址</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/assets/api.js"></script>
+  <script src="/assets/ui.js"></script>
+  <script>
+    (function () {
+      "use strict";
+
+      var root = document.getElementById("mine-root");
+      var user = null;
+      var addresses = [];
+      var editingAddressId = "";
+
+      function addressCard(address) {
+        var isDefault = Number(address.defaultStatus) === 1;
+        return '<div class="address-card' + (isDefault ? " default" : "") + '">' +
+          '<div class="address-card-head">' + UI.escape(address.receiveName || "") +
+            "<span>" + UI.escape(address.phone || "") + "</span>" +
+            (isDefault ? '<span class="tag tag-red">默认地址</span>' : "") +
+          "</div>" +
+          "<p>" + UI.escape([address.province, address.city, address.region, address.detailAddress]
+            .filter(Boolean).join(" ")) + "</p>" +
+          '<div class="address-card-actions">' +
+            '<button class="btn btn-soft btn-sm" type="button" data-edit-address="' +
+              UI.escape(address.id) + '">编辑</button>' +
+            '<button class="btn btn-danger btn-sm" type="button" data-delete-address="' +
+              UI.escape(address.id) + '">删除</button>' +
+          "</div>" +
+        "</div>";
+      }
+
+      function render() {
+        var isAdmin = user && Number(user.role) === 1;
+        var addressHtml = addresses.length
+          ? '<div class="address-list-mine">' + addresses.map(addressCard).join("") + "</div>"
+          : UI.emptyState("📍", "还没有收货地址", "新增地址后，下单时就可以直接选择。", "");
+
+        root.innerHTML = '<section class="profile-hero">' +
+          '<div class="profile-avatar">' + UI.escape(UI.firstChar(user && user.name)) + "</div>" +
+          '<div class="profile-main">' +
+            "<h1>" + UI.escape(user.name || "麒麟用户") +
+              (isAdmin ? '<span class="tag tag-red">管理员</span>' : "") + "</h1>" +
+            "<p>" + UI.escape(user.mail || "") + " · 注册于 " + UI.date(user.createTime, false) + "</p>" +
+            '<div class="flex mt-12" style="flex-wrap:wrap">' +
+              '<a class="btn btn-primary btn-sm" href="/orders.html">我的订单</a>' +
+              '<a class="btn btn-soft btn-sm" href="/cart.html">购物车</a>' +
+              (isAdmin ? '<a class="btn btn-dark btn-sm" href="/admin.html">后台管理</a>' : "") +
+            "</div>" +
+          "</div>" +
+        "</section>" +
+        '<section class="card panel mt-16">' +
+          '<div class="panel-head"><div><h2 class="panel-title">收货地址</h2>' +
+            '<p class="panel-sub">管理常用收货信息</p></div>' +
+            '<button class="btn btn-soft btn-sm" type="button" id="add-address-main">＋ 新增</button></div>' +
+          addressHtml +
+        "</section>";
+      }
+
+      function openAddressModal(address) {
+        editingAddressId = address ? address.id : "";
+        document.getElementById("address-form").reset();
+        document.getElementById("address-modal-title").textContent = address ? "编辑收货地址" : "新增收货地址";
+        if (address) {
+          document.getElementById("addr-name").value = address.receiveName || "";
+          document.getElementById("addr-phone").value = address.phone || "";
+          document.getElementById("addr-province").value = address.province || "";
+          document.getElementById("addr-city").value = address.city || "";
+          document.getElementById("addr-region").value = address.region || "";
+          document.getElementById("addr-detail").value = address.detailAddress || "";
+        }
+        document.getElementById("addr-default").checked =
+          !address || Number(address.defaultStatus) === 1;
+        UI.openModal("address-modal");
+      }
+
+      async function loadAddresses() {
+        try {
+          addresses = await API.address.list();
+          render();
+        } catch (e) {
+          root.innerHTML = '<div class="card">' + UI.errorState("收货地址加载失败") + "</div>";
+        }
+      }
+
+      async function saveAddress(event) {
+        event.preventDefault();
+        var data = {
+          id: editingAddressId || undefined,
+          receiveName: document.getElementById("addr-name").value.trim(),
+          phone: document.getElementById("addr-phone").value.trim(),
+          province: document.getElementById("addr-province").value.trim(),
+          city: document.getElementById("addr-city").value.trim(),
+          region: document.getElementById("addr-region").value.trim(),
+          detailAddress: document.getElementById("addr-detail").value.trim(),
+          defaultStatus: document.getElementById("addr-default").checked ? 1 : 0
+        };
+        if (!data.receiveName || !data.phone || !data.province ||
+            !data.city || !data.region || !data.detailAddress) {
+          UI.toast("请把收货地址填写完整", "warning");
+          return;
+        }
+        var button = document.getElementById("save-address-btn");
+        UI.setLoading(button, true, "保存中…");
+        try {
+          if (editingAddressId) await API.address.update(data);
+          else await API.address.add(data);
+          UI.closeModal("address-modal");
+          UI.toast("收货地址已保存", "success");
+          await loadAddresses();
+        } catch (e) {
+          UI.setLoading(button, false);
+        }
+      }
+
+      async function removeAddress(id) {
+        if (!window.confirm("确定删除这个收货地址吗？")) return;
+        try {
+          await API.address.remove(id);
+          UI.toast("地址已删除", "success");
+          await loadAddresses();
+        } catch (e) {
+          // API 层统一提示
+        }
+      }
+
+      function bindEvents() {
+        root.addEventListener("click", function (event) {
+          if (event.target.closest("#add-address-main")) {
+            openAddressModal(null);
+            return;
+          }
+          var edit = event.target.closest("[data-edit-address]");
+          if (edit) {
+            var id = edit.getAttribute("data-edit-address");
+            openAddressModal(addresses.find(function (item) {
+              return String(item.id) === String(id);
+            }));
+            return;
+          }
+          var remove = event.target.closest("[data-delete-address]");
+          if (remove) removeAddress(remove.getAttribute("data-delete-address"));
+        });
+        document.getElementById("address-form").addEventListener("submit", saveAddress);
+      }
+
+      async function init() {
+        UI.initNav("mine");
+        if (!UI.requireLogin()) return;
+        try {
+          user = await API.auth.info({ silent: true });
+          if (!user) throw new Error("请先登录");
+          bindEvents();
+          await loadAddresses();
+        } catch (e) {
+          root.innerHTML = '<div class="card">' + UI.errorState("个人信息加载失败") + "</div>";
+        }
+      }
+
+      init();
+    })();
+  </script>
+</body>
+</html>
