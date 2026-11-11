@@ -20,7 +20,8 @@ public class Constants {
     /**
      * 订单状态
      *
-     * 状态流转：WAIT_PAY -> PAID -> FINISHED，或者 WAIT_PAY -> CANCELED
+     * 状态流转：WAIT_PAY -> PAID -> SHIPPED -> FINISHED，
+     * 或 WAIT_PAY -> CANCELED，售后从已支付/已发货/已完成进入。
      * 一旦离开 WAIT_PAY 就不能再改（除了发货/完成这种后续状态），
      * 所以所有更新都带 status=WAIT_PAY 作为条件，防止并发下重复操作。
      */
@@ -28,7 +29,11 @@ public class Constants {
         WAIT_PAY(0, "WAIT_PAY", "待支付"),
         PAID(1, "PAID", "已支付"),
         CANCELED(2, "CANCELED", "已取消"),
-        FINISHED(3, "FINISHED", "已完成");
+        FINISHED(3, "FINISHED", "已完成"),
+        SHIPPED(4, "SHIPPED", "已发货"),
+        AFTER_SALE(5, "AFTER_SALE", "售后中"),
+        REFUNDING(6, "REFUNDING", "退款中"),
+        REFUNDED(7, "REFUNDED", "已退款");
 
         @Getter
         private final int index;

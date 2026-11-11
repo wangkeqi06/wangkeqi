@@ -23,6 +23,7 @@ public class Order extends Model<Order> {
     //下单用户
     private Long userId;
     private String userName;
+    private String tradeNo;
     //收货地址id + 下单时的地址快照
     private Long addressId;
     private String receiverName;
@@ -34,6 +35,7 @@ public class Order extends Model<Order> {
     private BigDecimal discountAmount;
     //实付金额
     private BigDecimal payAmount;
+    private Long couponRecordId;
     //状态: 0待支付 1已支付 2已取消 3已完成
     private Integer status;
     //支付方式
@@ -41,6 +43,12 @@ public class Order extends Model<Order> {
     //支付单号
     private String payNo;
     private Date payTime;
+    private String shippingCompany;
+    private String trackingNo;
+    private Date shippedTime;
+    private Date completedTime;
+    private Date refundedTime;
+    private String remark;
     //支付截止时间,过了这个时间自动取消
     private Date expireTime;
     private Date createTime;

@@ -21,6 +21,13 @@ public class OrderVo {
     private Integer payType;
     private String payNo;
     private Date payTime;
+    private Long couponRecordId;
+    private String shippingCompany;
+    private String trackingNo;
+    private Date shippedTime;
+    private Date completedTime;
+    private Date refundedTime;
+    private String remark;
     private Date expireTime;
     private Date createTime;
 

@@ -72,9 +72,9 @@ public class OrderManagementController {
     public JsonData stats() {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("totalOrders", count("SELECT COUNT(*) FROM orders"));
-        data.put("paidOrders", count("SELECT COUNT(*) FROM orders WHERE status IN (1,3)"));
+        data.put("paidOrders", count("SELECT COUNT(*) FROM orders WHERE status IN (1,3,4,5,6)"));
         data.put("revenue", decimal(
-                "SELECT COALESCE(SUM(pay_amount),0) FROM orders WHERE status IN (1,3)"));
+                "SELECT COALESCE(SUM(pay_amount),0) FROM orders WHERE status IN (1,3,4,5,6)"));
         data.put("todayOrders", count(
                 "SELECT COUNT(*) FROM orders WHERE DATE(create_time)=CURRENT_DATE"));
         return JsonData.ok(data);

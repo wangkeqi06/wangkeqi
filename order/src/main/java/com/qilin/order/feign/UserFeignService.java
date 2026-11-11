@@ -5,6 +5,7 @@ import com.qilin.order.config.InternalFeignConfig;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestHeader;
 
 /**
  * 用户服务：查收货地址
@@ -21,7 +22,8 @@ public interface UserFeignService {
     /**
      * 查地址详情。{id} 是路径参数，@PathVariable 把它填进 URL
      */
-    @GetMapping("/api/user/v1/address/detail/{id}")
-    JsonData addressDetail(@PathVariable("id") Long id);
+    @GetMapping("/api/user/v1/address/internal/detail/{id}")
+    JsonData addressDetail(@RequestHeader("X-User-Id") Long userId,
+                           @PathVariable("id") Long id);
 
 }

@@ -18,6 +18,7 @@ import com.qilin.order.dao.OrderDao;
 import com.qilin.order.dao.OrderItemDao;
 import com.qilin.order.dto.AddressDto;
 import com.qilin.order.dto.CreatePaymentDto;
+import com.qilin.order.dto.CouponOrderDto;
 import com.qilin.order.dto.OrderCreateDto;
 import com.qilin.order.dto.OrderItemDto;
 import com.qilin.order.dto.ProductInfoDto;
@@ -27,6 +28,7 @@ import com.qilin.order.entity.OrderItem;
 import com.qilin.order.feign.PaymentFeignService;
 import com.qilin.order.feign.ProductFeignService;
 import com.qilin.order.feign.UserFeignService;
+import com.qilin.order.feign.CouponFeignService;
 import com.qilin.order.service.OrderService;
 import com.qilin.order.vo.OrderItemVo;
 import com.qilin.order.vo.OrderVo;
@@ -35,6 +37,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -73,7 +76,13 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
     private PaymentFeignService paymentFeignService;
 
     @Autowired
+    private CouponFeignService couponFeignService;
+
+    @Autowired
     private RedisTemplate<String, Object> redisTemplate;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     @Value("${order.pay-timeout-minutes:15}")
     private long payTimeoutMinutes;
@@ -96,6 +105,12 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         }
         checkCreateDto(dto);
 
+        Order existing = getOne(new LambdaQueryWrapper<Order>()
+                .eq(Order::getUserId, loginUser.getId())
+                .eq(Order::getTradeNo, dto.getTradeNo()), false);
+        if (existing != null) {
+            return detail(existing.getOrderNo());
+        }
         String tradeKey = TRADE_KEY_PREFIX + loginUser.getId() + ":" + dto.getTradeNo();
         Boolean first = redisTemplate.opsForValue()
                 .setIfAbsent(tradeKey, "1", TRADE_KEY_MINUTES, TimeUnit.MINUTES);
@@ -104,7 +119,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         }
 
         try {
-            return doCreate(dto, loginUser);
+            OrderVo result = doCreate(dto, loginUser);
+            redisTemplate.opsForValue().set(tradeKey, result.getOrderNo(), TRADE_KEY_MINUTES, TimeUnit.MINUTES);
+            return result;
         } catch (RuntimeException e) {
             redisTemplate.delete(tradeKey);
             throw e;
@@ -112,7 +129,8 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
     }
 
     private OrderVo doCreate(OrderCreateDto dto, LoginUser loginUser) {
-        AddressDto address = toBean(userFeignService.addressDetail(dto.getAddressId()), AddressDto.class);
+        AddressDto address = toBean(
+                userFeignService.addressDetail(loginUser.getId(), dto.getAddressId()), AddressDto.class);
         if (address == null) {
             throw new BizException(BizCodeEnum.ORDER_ADDRESS_ERROR);
         }
@@ -142,9 +160,30 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         }
         totalAmount = totalAmount.setScale(2, RoundingMode.HALF_UP);
 
+        BigDecimal discountAmount = BigDecimal.ZERO;
+        if (dto.getCouponRecordId() != null) {
+            CouponOrderDto couponRequest = new CouponOrderDto();
+            couponRequest.setUserId(loginUser.getId());
+            couponRequest.setCouponRecordId(dto.getCouponRecordId());
+            couponRequest.setOrderAmount(totalAmount);
+            couponRequest.setProductIds(items.stream().map(OrderItem::getProductId).distinct().toList());
+            JsonData quote = couponFeignService.quote(couponRequest);
+            checkResult(quote);
+            Object quoteValue = quote.getData();
+            try {
+                discountAmount = new BigDecimal(String.valueOf(quoteValue)).setScale(2, RoundingMode.HALF_UP);
+            } catch (NumberFormatException e) {
+                throw new BizException(500, "优惠券服务返回金额格式错误");
+            }
+        }
+
         Date now = new Date();
-        Order order = buildOrder(loginUser, address, totalAmount, now);
+        Order order = buildOrder(loginUser, address, totalAmount, discountAmount, dto, now);
         save(order);
+        jdbcTemplate.update("""
+                INSERT INTO order_status_history(order_no, from_status, to_status, operator_id, reason)
+                VALUES (?, NULL, ?, ?, '创建订单')
+                """, order.getOrderNo(), Constants.OrderStatusEnum.WAIT_PAY.getIndex(), loginUser.getId());
         for (OrderItem item : items) {
             item.setOrderId(order.getId());
             item.setOrderNo(order.getOrderNo());
@@ -153,14 +192,33 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         orderItemDao.insertBatch(items);
 
         List<OrderItem> lockedItems = new ArrayList<>();
+        boolean couponLocked = false;
         try {
             for (OrderItem item : items) {
                 checkResult(productFeignService.reduceStock(
                         item.getProductId(), item.getSkuId(), item.getNum()));
                 lockedItems.add(item);
             }
+            if (dto.getCouponRecordId() != null) {
+                CouponOrderDto lock = new CouponOrderDto();
+                lock.setUserId(loginUser.getId());
+                lock.setCouponRecordId(dto.getCouponRecordId());
+                lock.setOrderNo(order.getOrderNo());
+                lock.setOrderAmount(totalAmount);
+                lock.setProductIds(items.stream().map(OrderItem::getProductId).distinct().toList());
+                checkResult(couponFeignService.lock(lock));
+                couponLocked = true;
+            }
         } catch (RuntimeException e) {
             rollbackStock(lockedItems);
+            if (couponLocked) {
+                try {
+                    couponFeignService.release(order.getOrderNo());
+                } catch (Exception releaseError) {
+                    recordCompensation(order.getOrderNo(), "RELEASE", "release:" + order.getOrderNo(),
+                            releaseError.getMessage());
+                }
+            }
             throw e;
         }
 
@@ -261,7 +319,9 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
             throw new BizException(BizCodeEnum.PAY_AMOUNT_ERROR);
         }
         if (order.getStatus() != null
-                && order.getStatus() == Constants.OrderStatusEnum.PAID.getIndex()) {
+                && order.getStatus() != Constants.OrderStatusEnum.WAIT_PAY.getIndex()
+                && order.getStatus() != Constants.OrderStatusEnum.CANCELED.getIndex()) {
+            settleCoupon(order);
             return true;
         }
         if (order.getStatus() == null
@@ -279,6 +339,12 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         if (!updated) {
             throw new BizException(BizCodeEnum.ORDER_STATUS_ERROR);
         }
+        jdbcTemplate.update("""
+                INSERT INTO order_status_history(order_no, from_status, to_status, operator_id, reason)
+                VALUES (?, ?, ?, NULL, '支付成功回调')
+                """, order.getOrderNo(), Constants.OrderStatusEnum.WAIT_PAY.getIndex(),
+                Constants.OrderStatusEnum.PAID.getIndex());
+        settleCoupon(order);
         return true;
     }
 
@@ -324,6 +390,12 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
         List<OrderItem> items = orderItemDao.selectList(
                 new LambdaQueryWrapper<OrderItem>().eq(OrderItem::getOrderId, order.getId()));
         rollbackStock(items);
+        releaseCoupon(order);
+        jdbcTemplate.update("""
+                INSERT INTO order_status_history(order_no, from_status, to_status, operator_id, reason)
+                VALUES (?, ?, ?, NULL, '订单取消或超时')
+                """, order.getOrderNo(), Constants.OrderStatusEnum.WAIT_PAY.getIndex(),
+                Constants.OrderStatusEnum.CANCELED.getIndex());
         if (StrUtil.isNotBlank(order.getPayNo())) {
             try {
                 paymentFeignService.close(order.getPayNo());
@@ -343,6 +415,41 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
                 log.error("回补库存失败 orderNo={}, productId={}, skuId={}",
                         item.getOrderNo(), item.getProductId(), item.getSkuId(), e);
             }
+        }
+    }
+
+    private void settleCoupon(Order order) {
+        if (order.getCouponRecordId() == null) {
+            return;
+        }
+        try {
+            checkResult(couponFeignService.use(order.getOrderNo()));
+        } catch (Exception e) {
+            log.error("优惠券核销失败，已进入补偿队列 orderNo={}", order.getOrderNo(), e);
+            recordCompensation(order.getOrderNo(), "USE", "use:" + order.getOrderNo(), e.getMessage());
+        }
+    }
+
+    private void releaseCoupon(Order order) {
+        if (order.getCouponRecordId() == null) {
+            return;
+        }
+        try {
+            checkResult(couponFeignService.release(order.getOrderNo()));
+        } catch (Exception e) {
+            log.error("优惠券退回失败，已进入补偿队列 orderNo={}", order.getOrderNo(), e);
+            recordCompensation(order.getOrderNo(), "RELEASE", "release:" + order.getOrderNo(), e.getMessage());
+        }
+    }
+
+    private void recordCompensation(String orderNo, String action, String taskKey, String error) {
+        try {
+            jdbcTemplate.update("""
+                    INSERT IGNORE INTO order_compensation_task(order_no, task_key, action, last_error)
+                    VALUES (?, ?, ?, ?)
+                    """, orderNo, taskKey, action, StrUtil.maxLength(error, 1000));
+        } catch (Exception e) {
+            log.error("写入订单补偿任务失败 orderNo={}, action={}", orderNo, action, e);
         }
     }
 
@@ -403,11 +510,13 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
     }
 
     private Order buildOrder(LoginUser loginUser, AddressDto address,
-                             BigDecimal totalAmount, Date now) {
+                             BigDecimal totalAmount, BigDecimal discountAmount,
+                             OrderCreateDto dto, Date now) {
         Order order = new Order();
         order.setOrderNo(geneOrderNo());
         order.setUserId(loginUser.getId());
         order.setUserName(loginUser.getName());
+        order.setTradeNo(dto.getTradeNo());
         order.setAddressId(address.getId());
         order.setReceiverName(address.getReceiveName());
         order.setReceiverPhone(address.getPhone());
@@ -416,8 +525,11 @@ public class OrderServiceImpl extends ServiceImpl<OrderDao, Order> implements Or
                 + StrUtil.nullToEmpty(address.getRegion())
                 + StrUtil.nullToEmpty(address.getDetailAddress()));
         order.setTotalAmount(totalAmount);
-        order.setDiscountAmount(BigDecimal.ZERO);
-        order.setPayAmount(totalAmount);
+        order.setDiscountAmount(discountAmount);
+        order.setPayAmount(totalAmount.subtract(discountAmount)
+                .max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP));
+        order.setCouponRecordId(dto.getCouponRecordId());
+        order.setRemark(StrUtil.maxLength(dto.getRemark(), 255));
         order.setStatus(Constants.OrderStatusEnum.WAIT_PAY.getIndex());
         order.setCreateTime(now);
         order.setUpdateTime(now);
