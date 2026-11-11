@@ -71,6 +71,12 @@ public class OrderLifecycleController {
     }
 
     @AdminOnly
+    @GetMapping("/admin/after-sales")
+    public JsonData allAfterSales() {
+        return JsonData.ok(lifecycleService.allAfterSales());
+    }
+
+    @AdminOnly
     @PutMapping("/admin/after-sales/{afterSaleNo}/audit")
     public JsonData audit(@PathVariable String afterSaleNo,
                           @RequestParam boolean approved,

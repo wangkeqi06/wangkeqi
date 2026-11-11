@@ -38,7 +38,7 @@ mybatis-plus:
 qilin:
   payment:
     app-id: ${PAYMENT_APP_ID:qilin-shop}
-    secret: ${PAY_SECRET:dev-pay-secret-change-me}
+    secret: ${PAY_SECRET}
     channel: ${PAY_CHANNEL:MOCK}
     mock-enabled: ${PAYMENT_MOCK_ENABLED:true}
     cashier-url: ${PAYMENT_CASHIER_URL:http://${ip}:8080/pay.html}

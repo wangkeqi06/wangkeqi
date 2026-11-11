@@ -221,6 +221,16 @@ public class OrderLifecycleService {
                 """, userId);
     }
 
+    public List<Map<String, Object>> allAfterSales() {
+        return jdbc.queryForList("""
+                SELECT after_sale_no AS afterSaleNo, order_no AS orderNo, user_id AS userId,
+                       type, reason, description, refund_amount AS refundAmount, status,
+                       reject_reason AS rejectReason, apply_time AS applyTime,
+                       audit_time AS auditTime, refund_time AS refundTime
+                FROM after_sale ORDER BY apply_time DESC LIMIT 200
+                """);
+    }
+
     public List<Map<String, Object>> notifications(Long userId) {
         return jdbc.queryForList("""
                 SELECT id, title, content, type, read_status AS readStatus, create_time AS createTime

@@ -60,7 +60,7 @@ spring:
 qilin:
   cors:
     # 多个来源用英文逗号分隔；上线后只保留正式域名。
-    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://${ip}:8080}
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:8080,http://127.0.0.1:8080,http://localhost:5173,http://127.0.0.1:5173,http://${ip}:8080}
 logging:
   level:
     org.springframework.cloud.gateway: INFO

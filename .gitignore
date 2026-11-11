@@ -26,6 +26,7 @@ dist/
 test-results/
 playwright-report/
 coverage/
+*.tsbuildinfo
 
 # Local configuration and secrets
 application-local.yml

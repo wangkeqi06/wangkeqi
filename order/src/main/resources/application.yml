@@ -54,4 +54,4 @@ qilin:
   order:
     callback-url: ${ORDER_CALLBACK_URL:http://${ip}:8002/api/order/v1/pay/notify}
   payment:
-    secret: ${PAY_SECRET:dev-pay-secret-change-me}
+    secret: ${PAY_SECRET}
