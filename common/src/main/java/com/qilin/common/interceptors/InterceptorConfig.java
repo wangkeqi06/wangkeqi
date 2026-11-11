@@ -39,6 +39,7 @@ public class InterceptorConfig implements WebMvcConfigurer {
                         "/api/user/v1/register",
                         "/api/user/v1/login",
                         "/api/user/v1/email-code",
+                        "/api/user/v1/captcha",
                         "/api/user/v1/password/reset",
                         "/api/user/v1/internal/**",
                         "/api/user/v1/address/internal/**",

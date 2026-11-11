@@ -101,13 +101,28 @@ test('complete storefront, payment, fulfillment, review, refund and AI flow', as
   const mail = `qilin${suffix}@qq.com`
   const customerPassword = 'QilinTest123!'
 
+  const captchaResponsePromise = page.waitForResponse((response) =>
+    response.url().includes('/api/user/v1/captcha') && response.status() === 200
+  )
   await page.goto('/register')
+  const captchaResponse = await captchaResponsePromise
+  const captchaCode = captchaResponse.headers()['x-captcha-code']
+  expect(captchaCode, 'Mock 邮件模式下应返回可自动化的图形验证码').toMatch(/^\d{4}$/)
+  const captchaImage = page.getByAltText('图形验证码')
+  await expect(captchaImage).toBeVisible()
+  await expect.poll(() => captchaImage.evaluate((image) => (image as HTMLImageElement).naturalWidth))
+    .toBeGreaterThan(0)
   await page.getByLabel('昵称').fill('麒麟全流程用户')
   await page.getByLabel('QQ 邮箱').fill(mail)
+  await page.getByLabel('图形验证码', { exact: true }).fill(captchaCode)
+  const refreshedCaptchaPromise = page.waitForResponse((response) =>
+    response.url().includes('/api/user/v1/captcha') && response.status() === 200
+  )
   await page.getByRole('button', { name: '获取验证码' }).click()
+  await refreshedCaptchaPromise
   await expect(page.locator('.mock-code strong')).toBeVisible()
   const verificationCode = (await page.locator('.mock-code strong').innerText()).trim()
-  await page.locator('input[inputmode="numeric"]').fill(verificationCode)
+  await page.getByLabel('邮箱验证码').fill(verificationCode)
   await page.getByLabel('密码', { exact: true }).fill(customerPassword)
   await page.getByLabel('确认密码').fill(customerPassword)
   await page.getByRole('button', { name: '注册' }).click()

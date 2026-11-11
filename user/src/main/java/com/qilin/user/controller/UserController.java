@@ -5,6 +5,7 @@ import com.qilin.common.utils.JsonData;
 import com.qilin.common.annotation.AdminOnly;
 import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.common.vo.LoginUser;
+import com.qilin.user.config.MailProperties;
 import com.qilin.user.dto.AdminStatusRequest;
 import com.qilin.user.dto.BindEmailRequest;
 import com.qilin.user.dto.EmailCodeRequest;
@@ -13,11 +14,15 @@ import com.qilin.user.dto.PasswordResetRequest;
 import com.qilin.user.dto.ProfileUpdateRequest;
 import com.qilin.user.dto.UserDto;
 import com.qilin.user.service.UserService;
+import com.qilin.user.service.ImageCaptchaService;
 import com.qilin.user.vo.UserVo;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.http.ResponseCookie;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -43,6 +48,12 @@ public class UserController {
 
     @Autowired
     private UserService userService;
+
+    @Autowired
+    private ImageCaptchaService imageCaptchaService;
+
+    @Autowired
+    private MailProperties mailProperties;
 
     @Value("${qilin.cookie.secure:false}")
     private boolean secureCookie;
@@ -96,8 +107,21 @@ public class UserController {
     }
 
     @PostMapping("/email-code")
-    public JsonData emailCode(@RequestBody EmailCodeRequest request) {
+    public JsonData emailCode(@RequestBody EmailCodeRequest request, HttpServletRequest servletRequest) {
+        imageCaptchaService.verifyAndConsume(servletRequest, request.getCaptchaCode());
         return userService.requestEmailCode(request.getMail(), request.getScene());
+    }
+
+    @GetMapping("/captcha")
+    public ResponseEntity<byte[]> captcha(HttpServletResponse response) {
+        ImageCaptchaService.Challenge challenge = imageCaptchaService.generate(response);
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.IMAGE_PNG);
+        headers.setCacheControl("no-store, no-cache, must-revalidate");
+        if (mailProperties.isMock()) {
+            headers.set("X-Captcha-Code", challenge.testCode());
+        }
+        return new ResponseEntity<>(challenge.image(), headers, org.springframework.http.HttpStatus.OK);
     }
 
     @PostMapping("/password/reset")

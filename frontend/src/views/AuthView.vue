@@ -13,6 +13,10 @@ const pwd = ref('')
 const pwd2 = ref('')
 const name = ref('')
 const code = ref('')
+const captchaCode = ref('')
+const captchaVersion = ref(Date.now())
+const captchaFailed = ref(false)
+const captchaLoaded = ref(false)
 const newPassword = ref('')
 const mockCode = ref('')
 const error = ref('')
@@ -23,15 +27,42 @@ let timer: number | undefined
 
 const title = computed(() => props.mode === 'login' ? '欢迎回来' : props.mode === 'register' ? '创建麒麟账户' : '找回密码')
 const action = computed(() => props.mode === 'login' ? '登录' : props.mode === 'register' ? '注册' : '重置密码')
+const captchaSrc = computed(() => `/api/user/v1/captcha?v=${captchaVersion.value}`)
+
+function refreshCaptcha() {
+  captchaCode.value = ''
+  captchaFailed.value = false
+  captchaLoaded.value = false
+  captchaVersion.value = Date.now()
+}
+
+function captchaLoadedSuccessfully() {
+  captchaLoaded.value = true
+  captchaFailed.value = false
+}
+
+function captchaLoadFailed() {
+  captchaLoaded.value = false
+  if (!captchaFailed.value) {
+    captchaFailed.value = true
+    error.value = '图形验证码加载失败，请点击图片重试'
+  }
+}
 
 async function requestCode() {
   error.value = ''
   try {
+    if (!/^\d{4}$/.test(captchaCode.value)) throw new Error('请输入 4 位图形验证码')
     const scene = props.mode === 'register' ? 'REGISTER' : 'RESET_PASSWORD'
-    const data = await http.post('/user/v1/email-code', { mail: mail.value, scene }) as unknown as any
+    const data = await http.post('/user/v1/email-code', {
+      mail: mail.value,
+      scene,
+      captchaCode: captchaCode.value
+    }) as unknown as any
     mockCode.value = data?.mockCode || ''
     notice.value = data?.notice || '验证码已发送，请检查 QQ 邮箱'
     cooldown.value = data?.cooldown || 60
+    refreshCaptcha()
     window.clearInterval(timer)
     timer = window.setInterval(() => {
       cooldown.value--
@@ -96,6 +127,29 @@ onBeforeUnmount(() => window.clearInterval(timer))
           <span>QQ 邮箱</span>
           <input v-model="mail" type="email" required autocomplete="email" placeholder="name@qq.com" />
         </label>
+        <div v-if="mode !== 'login'" class="field">
+          <span>图形验证码</span>
+          <div class="captcha-control">
+            <input
+              v-model="captchaCode"
+              aria-label="图形验证码"
+              inputmode="numeric"
+              maxlength="4"
+              autocomplete="off"
+              placeholder="输入右侧 4 位数字"
+            />
+            <button
+              type="button"
+              class="captcha-image"
+              aria-label="刷新图形验证码"
+              :aria-busy="!captchaLoaded"
+              @click="refreshCaptcha"
+            >
+              <img :src="captchaSrc" alt="图形验证码" @load="captchaLoadedSuccessfully" @error="captchaLoadFailed" />
+            </button>
+          </div>
+          <small class="field-hint">点击图片可刷新；发送邮箱验证码后原图形验证码会失效。</small>
+        </div>
         <label v-if="mode === 'login'" class="field">
           <span>密码</span>
           <input v-model="pwd" type="password" required autocomplete="current-password" />

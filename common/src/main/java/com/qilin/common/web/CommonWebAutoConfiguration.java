@@ -53,4 +53,9 @@ public class CommonWebAutoConfiguration {
             }
         };
     }
+
+    @Bean
+    public ServiceExceptionAdvice serviceExceptionAdvice() {
+        return new ServiceExceptionAdvice();
+    }
 }

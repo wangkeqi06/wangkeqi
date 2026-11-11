@@ -17,6 +17,18 @@ const address = reactive({
 })
 const password = reactive({ oldPassword: '', newPassword: '', confirmPassword: '' })
 const email = reactive({ mail: '', code: '', password: '' })
+const editingAddressId = ref<number | null>(null)
+const captchaCode = ref('')
+const captchaVersion = ref(Date.now())
+const captchaFailed = ref(false)
+const captchaLoaded = ref(false)
+
+function refreshCaptcha() {
+  captchaCode.value = ''
+  captchaFailed.value = false
+  captchaLoaded.value = false
+  captchaVersion.value = Date.now()
+}
 
 async function load() {
   try {
@@ -49,12 +61,37 @@ async function uploadAvatar(event: Event) {
   } catch (e) { error.value = errorMessage(e) }
 }
 
-async function addAddress() {
+function resetAddressForm() {
+  editingAddressId.value = null
+  Object.assign(address, {
+    receiveName: '', phone: '', province: '', city: '', region: '', detailAddress: '', defaultStatus: 0
+  })
+}
+
+function editAddress(item: any) {
+  editingAddressId.value = item.id
+  Object.assign(address, {
+    receiveName: item.receiveName,
+    phone: item.phone,
+    province: item.province,
+    city: item.city,
+    region: item.region,
+    detailAddress: item.detailAddress,
+    defaultStatus: item.defaultStatus ?? 0
+  })
+}
+
+async function saveAddress() {
   error.value = ''
   try {
-    await http.post('/user/v1/address/add', address)
-    notice.value = '收货地址已新增'
-    Object.assign(address, { receiveName: '', phone: '', province: '', city: '', region: '', detailAddress: '', defaultStatus: 0 })
+    if (editingAddressId.value) {
+      await http.put('/user/v1/address/update', { ...address, id: editingAddressId.value })
+      notice.value = '收货地址已更新'
+    } else {
+      await http.post('/user/v1/address/add', address)
+      notice.value = '收货地址已新增'
+    }
+    resetAddressForm()
     addresses.value = await http.get('/user/v1/address/list') as unknown as any[]
   } catch (e) { error.value = errorMessage(e) }
 }
@@ -76,11 +113,31 @@ async function changePassword() {
 }
 
 async function requestEmailCode() {
+  error.value = ''
   try {
-    const data = await http.post('/user/v1/email-code', { mail: email.mail, scene: 'BIND_EMAIL' }) as unknown as any
+    if (!/^\d{4}$/.test(captchaCode.value)) throw new Error('请输入 4 位图形验证码')
+    const data = await http.post('/user/v1/email-code', {
+      mail: email.mail,
+      scene: 'BIND_EMAIL',
+      captchaCode: captchaCode.value
+    }) as unknown as any
     mockCode.value = data?.mockCode || ''
     notice.value = data?.notice || '验证码已发送'
+    refreshCaptcha()
   } catch (e) { error.value = errorMessage(e) }
+}
+
+function captchaLoadedSuccessfully() {
+  captchaLoaded.value = true
+  captchaFailed.value = false
+}
+
+function captchaLoadFailed() {
+  captchaLoaded.value = false
+  if (!captchaFailed.value) {
+    captchaFailed.value = true
+    error.value = '图形验证码加载失败，请点击图片重试'
+  }
 }
 
 async function bindEmail() {
@@ -140,13 +197,14 @@ onMounted(load)
         <span class="notification-dot"></span>
         <div style="flex:1"><strong>{{ item.receiveName }} · {{ item.phone }}</strong><p>{{ item.province }}{{ item.city }}{{ item.region }}{{ item.detailAddress }}</p></div>
         <span v-if="item.defaultStatus" class="status-badge">默认</span>
+        <button class="text-button" @click="editAddress(item)">编辑</button>
         <button class="text-button" @click="removeAddress(item.id)">删除</button>
       </article>
       <p v-if="!addresses.length" style="color:var(--muted)">暂无收货地址。</p>
     </div>
     <aside class="panel sticky-panel">
-      <h2>新增地址</h2>
-      <form class="form-grid" @submit.prevent="addAddress">
+      <h2>{{ editingAddressId ? '编辑地址' : '新增地址' }}</h2>
+      <form class="form-grid" @submit.prevent="saveAddress">
         <label class="field"><span>收货人</span><input v-model="address.receiveName" required /></label>
         <label class="field"><span>手机号</span><input v-model="address.phone" pattern="1[3-9][0-9]{9}" required /></label>
         <label class="field"><span>省份</span><input v-model="address.province" required /></label>
@@ -154,23 +212,52 @@ onMounted(load)
         <label class="field"><span>区县</span><input v-model="address.region" required /></label>
         <label class="field"><span>默认地址</span><select v-model="address.defaultStatus"><option :value="0">否</option><option :value="1">是</option></select></label>
         <label class="field full"><span>详细地址</span><textarea v-model="address.detailAddress" minlength="5" maxlength="200" required></textarea></label>
-        <button class="primary-button full">保存地址</button>
+        <button class="primary-button full">{{ editingAddressId ? '保存修改' : '保存地址' }}</button>
+        <button v-if="editingAddressId" type="button" class="ghost-button full" @click="resetAddressForm">取消编辑</button>
       </form>
     </aside>
   </section>
   <section v-else class="admin-forms">
     <form class="panel" @submit.prevent="changePassword">
       <h2>修改密码</h2>
-      <div class="field"><label>原密码</label><input v-model="password.oldPassword" type="password" required /></div>
-      <div class="field"><label>新密码</label><input v-model="password.newPassword" type="password" minlength="8" required /></div>
-      <div class="field"><label>确认新密码</label><input v-model="password.confirmPassword" type="password" minlength="8" required /></div>
+      <div class="field"><label>原密码</label><input v-model="password.oldPassword" aria-label="原密码" type="password" required /></div>
+      <div class="field"><label>新密码</label><input v-model="password.newPassword" aria-label="新密码" type="password" minlength="8" required /></div>
+      <div class="field"><label>确认新密码</label><input v-model="password.confirmPassword" aria-label="确认新密码" type="password" minlength="8" required /></div>
       <button class="primary-button" style="margin-top:16px">修改密码</button>
     </form>
     <form class="panel" @submit.prevent="bindEmail">
       <h2>更换邮箱</h2>
-      <div class="field"><label>新 QQ 邮箱</label><input v-model="email.mail" type="email" required /></div>
-      <div class="field"><label>验证码</label><div style="display:flex;gap:8px"><input v-model="email.code" maxlength="6" required style="flex:1" /><button type="button" class="ghost-button small" @click="requestEmailCode">获取</button></div></div>
-      <div class="field"><label>当前密码</label><input v-model="email.password" type="password" required /></div>
+      <div class="field"><label>新 QQ 邮箱</label><input v-model="email.mail" aria-label="新 QQ 邮箱" type="email" required /></div>
+      <div class="field">
+        <label>图形验证码</label>
+        <div class="captcha-control">
+          <input
+            v-model="captchaCode"
+            aria-label="更换邮箱图形验证码"
+            inputmode="numeric"
+            maxlength="4"
+            autocomplete="off"
+            placeholder="输入右侧 4 位数字"
+          />
+          <button
+            type="button"
+            class="captcha-image"
+            aria-label="刷新更换邮箱图形验证码"
+            :aria-busy="!captchaLoaded"
+            @click="refreshCaptcha"
+          >
+            <img
+              :src="`/api/user/v1/captcha?v=${captchaVersion}`"
+              alt="更换邮箱图形验证码"
+              @load="captchaLoadedSuccessfully"
+              @error="captchaLoadFailed"
+            />
+          </button>
+        </div>
+        <small class="field-hint">点击图片可刷新；获取邮箱验证码后需重新获取图形验证码。</small>
+      </div>
+      <div class="field"><label>验证码</label><div style="display:flex;gap:8px"><input v-model="email.code" aria-label="更换邮箱验证码" maxlength="6" required style="flex:1" /><button type="button" class="ghost-button small" @click="requestEmailCode">获取</button></div></div>
+      <div class="field"><label>当前密码</label><input v-model="email.password" aria-label="当前密码" type="password" required /></div>
       <button class="primary-button" style="margin-top:16px">确认更换</button>
     </form>
   </section>
