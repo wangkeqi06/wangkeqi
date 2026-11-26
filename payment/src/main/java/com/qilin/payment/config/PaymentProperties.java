@@ -26,7 +26,7 @@ public class PaymentProperties {
     private boolean mockEnabled = true;
 
     /** 收银台页面地址（前端页面，由网关托管） */
-    private String cashierUrl = "http://localhost:8080/pay.html";
+    private String cashierUrl = "http://192.168.160.128:8080/pay.html";
 
     /** 回调失败后最多重试几次 */
     private int notifyMaxRetry = 5;

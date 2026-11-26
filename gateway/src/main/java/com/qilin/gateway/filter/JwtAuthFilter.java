@@ -2,7 +2,6 @@ package com.qilin.gateway.filter;
 
 import com.qilin.gateway.config.JwtVerifier;
 import io.jsonwebtoken.Claims;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.cloud.gateway.filter.GatewayFilterChain;
 import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
@@ -33,13 +32,13 @@ import java.util.List;
  *   - 万一网关配置漏了某条路由，下游的拦截器仍然能兜住。
  * 生产上网关还负责限流、熔断、灰度，这些都在这一层做。
  */
-@Slf4j
 @Component
 public class JwtAuthFilter implements GlobalFilter, Ordered {
 
     /** 完全不校验的路径前缀 */
     private static final List<String> WHITE_PREFIXES = List.of(
             "/assets/",
+            "/actuator/metrics",
             "/api/order/v1/pay/notify"
     );
 
@@ -59,7 +58,8 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             "/api/user/v1/email-code",
             "/api/user/v1/captcha",
             "/api/user/v1/password/reset",
-            "/api/payment/v1/alipay/notify"
+            "/api/payment/v1/alipay/notify",
+            "/api/payment/v1/alipay/return"
     );
 
     private final JwtVerifier jwtVerifier;
@@ -146,6 +146,9 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         // 商品浏览：只放行"列表/详情/分类树"这三个 GET；
         // 后台分页 /page、购物车、增删改都必须登录
         if (HttpMethod.GET.name().equals(method)) {
+            if (!path.startsWith("/api/")) {
+                return true;
+            }
             for (String publicPath : PUBLIC_GET_PATHS) {
                 if (path.startsWith(publicPath)) {
                     return true;

@@ -2,6 +2,7 @@ package com.qilin.common.interceptors;
 
 import com.qilin.common.annotation.AdminOnly;
 import com.qilin.common.constants.BizCodeEnum;
+import com.qilin.common.constants.Constants.UserRoleEnum;
 import com.qilin.common.exception.BizException;
 import com.qilin.common.utils.JWTUtil;
 import com.qilin.common.utils.TokenStore;
@@ -56,7 +57,22 @@ public class AdminInterceptor implements HandlerInterceptor {
             throw new BizException(BizCodeEnum.TOKEN_INVALID);
         }
         Integer role = claims.get("role", Integer.class);
-        if (role == null || role != 1) {
+        AdminOnly adminOnly = method.getMethodAnnotation(AdminOnly.class);
+        if (adminOnly == null) {
+            adminOnly = method.getBeanType().getAnnotation(AdminOnly.class);
+        }
+        UserRoleEnum[] allowed = adminOnly == null
+                ? new UserRoleEnum[]{UserRoleEnum.ADMIN} : adminOnly.roles();
+        boolean permitted = false;
+        if (role != null) {
+            for (UserRoleEnum allowedRole : allowed) {
+                if (allowedRole.getIndex() == role) {
+                    permitted = true;
+                    break;
+                }
+            }
+        }
+        if (!permitted) {
             throw new BizException(BizCodeEnum.NO_PERMISSION);
         }
         return true;

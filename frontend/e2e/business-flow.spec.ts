@@ -52,7 +52,7 @@ async function fillProfileAddress(page: Page) {
   await expect(page.getByText('收货地址已新增')).toBeVisible()
 }
 
-test('complete storefront, payment, fulfillment, review, refund and AI flow', async ({
+test('complete commerce, payment, fulfillment, review, refund and AI flow', async ({
   browser,
   request,
   playwright
@@ -137,7 +137,7 @@ test('complete storefront, payment, fulfillment, review, refund and AI flow', as
 
   await page.goto('/profile')
   await page.locator('input[type="file"]').first().setInputFiles(
-    '../gateway/src/main/resources/static/assets/products/real/iphone16pro.jpg'
+    'public/assets/products/real/iphone16pro.jpg'
   )
   await expect(page.getByText('头像已更新')).toBeVisible()
 
@@ -169,6 +169,8 @@ test('complete storefront, payment, fulfillment, review, refund and AI flow', as
   await page.getByRole('button', { name: '提交订单' }).click()
   await expect(page).toHaveURL(/\/payment\//)
   const orderNo = page.url().split('/').pop()!
+  await page.getByRole('radio', { name: /Mock/ }).check()
+  await page.getByRole('button', { name: '使用 Mock 支付' }).click()
   await page.getByRole('button', { name: '确认 Mock 支付' }).click()
   await expect(page).toHaveURL(/\/payment-result/)
   await waitForOrderStatus(request, customerToken, orderNo, 1)
@@ -212,7 +214,7 @@ test('complete storefront, payment, fulfillment, review, refund and AI flow', as
   await afterSaleRow.getByRole('button', { name: '通过' }).click()
   await expect.poll(async () => afterSaleRow.getByRole('button', { name: '执行退款' }).count()).toBe(1)
   await afterSaleRow.getByRole('button', { name: '执行退款' }).click()
-  await waitForOrderStatus(request, customerToken, orderNo, 7)
+  await waitForOrderStatus(request, customerToken, orderNo, 9)
 
   await page.goto('/notifications')
   await expect(page.getByText('退款已完成')).toBeVisible()

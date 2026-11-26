@@ -30,5 +30,5 @@ public interface PaymentService {
 
     Map<String, Object> queryRemote(String payNo);
 
-    PaymentOrder refund(String payNo, BigDecimal amount, String refundNo);
+    Map<String, Object> refund(String payNo, BigDecimal amount, String refundNo);
 }

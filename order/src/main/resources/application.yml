@@ -38,6 +38,10 @@ spring:
               - uri: ${PRODUCT_SERVICE_URL:http://${ip}:8001}
             payment-service:
               - uri: ${PAYMENT_SERVICE_URL:http://${ip}:9003}
+            qilin-coupon:
+              - uri: ${COUPON_SERVICE_URL:http://${ip}:9002}
+            qilin-seckill:
+              - uri: ${SECKILL_SERVICE_URL:http://${ip}:9004}
 
 mybatis-plus:
   global-config:

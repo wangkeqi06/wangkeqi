@@ -11,7 +11,7 @@ spring:
       - optional:file:config/application-shared.yml
   datasource:
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://${MYSQL_HOST:${INFRA_HOST:192.168.160.128}}:${MYSQL_PORT:3306}/qilinmall_ai?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+    url: jdbc:mysql://${MYSQL_HOST:${INFRA_HOST:192.168.160.128}}:${MYSQL_PORT:3306}/shop_ai?useUnicode=true&characterEncoding=utf-8&useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
     username: ${MYSQL_USERNAME:root}
     password: ${MYSQL_PASSWORD:}
   flyway:
@@ -22,6 +22,17 @@ spring:
       host: ${REDIS_HOST:${INFRA_HOST:192.168.160.128}}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  cloud:
+    discovery:
+      client:
+        simple:
+          instances:
+            product-service:
+              - uri: ${PRODUCT_SERVICE_URL:http://${ip}:8001}
+            order-service:
+              - uri: ${ORDER_SERVICE_URL:http://${ip}:8002}
+            qilin-coupon:
+              - uri: ${COUPON_SERVICE_URL:http://${ip}:9002}
 
 mybatis-plus:
   global-config:
@@ -42,7 +53,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: never

@@ -2,10 +2,13 @@ package com.qilin.order.feign;
 
 import com.qilin.common.utils.JsonData;
 import com.qilin.order.config.InternalFeignConfig;
+import com.qilin.order.dto.PointsChangeDto;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 
 /**
  * 用户服务：查收货地址
@@ -25,5 +28,8 @@ public interface UserFeignService {
     @GetMapping("/api/user/v1/address/internal/detail/{id}")
     JsonData addressDetail(@RequestHeader("X-User-Id") Long userId,
                            @PathVariable("id") Long id);
+
+    @PostMapping("/api/user/v1/internal/points/change")
+    JsonData changePoints(@RequestBody PointsChangeDto request);
 
 }

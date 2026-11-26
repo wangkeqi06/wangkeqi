@@ -1,6 +1,7 @@
 package com.qilin.order.service;
 
 import cn.hutool.core.util.StrUtil;
+import cn.hutool.crypto.digest.DigestUtil;
 import com.alibaba.fastjson2.JSON;
 import com.qilin.common.constants.BizCodeEnum;
 import com.qilin.common.constants.Constants;
@@ -46,7 +47,7 @@ public class SeckillOrderService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> create(SeckillOrderDto dto) {
         validate(dto);
-        String tradeNo = "SK:" + dto.getActivityId() + ":" + dto.getUserId();
+        String tradeNo = tradeNo(dto);
         List<Map<String, Object>> existing = jdbc.queryForList(
                 "SELECT order_no, pay_amount FROM orders WHERE user_id=? AND trade_no=?",
                 dto.getUserId(), tradeNo);
@@ -111,7 +112,8 @@ public class SeckillOrderService {
                 """, orderId, orderNo, product.getId(), sku.getId(), product.getName(),
                 sku.getSpecs() == null ? "{}" : JSON.toJSONString(sku.getSpecs()),
                 product.getMainImg(), pay, dto.getNum(), pay);
-        JsonData reduced = productFeignService.reduceStock(dto.getProductId(), dto.getSkuId(), dto.getNum());
+        JsonData reduced = productFeignService.reduceStock(dto.getProductId(), dto.getSkuId(),
+                dto.getNum(), "seckill-order:" + tradeNo + ":" + dto.getSkuId());
         if (reduced == null || reduced.getCode() != Constants.BUSINESS_CODE_OK) {
             throw new BizException(BizCodeEnum.PRODUCT_STOCK_NOT_ENOUGH);
         }
@@ -130,11 +132,18 @@ public class SeckillOrderService {
 
     private void validate(SeckillOrderDto dto) {
         if (dto == null || dto.getUserId() == null || dto.getActivityId() == null
+                || dto.getRequestId() == null || dto.getRequestId().isBlank()
+                || dto.getRequestId().length() > 64
                 || dto.getAddressId() == null || dto.getProductId() == null || dto.getSkuId() == null
                 || dto.getNum() == null || dto.getNum() != 1
                 || dto.getSeckillPrice() == null || dto.getSeckillPrice().compareTo(BigDecimal.ZERO) <= 0) {
             throw new BizException(400, "秒杀订单参数不合法");
         }
+    }
+
+    static String tradeNo(SeckillOrderDto dto) {
+        String digest = DigestUtil.sha256Hex(dto.getRequestId()).substring(0, 32);
+        return "SK:" + dto.getActivityId() + ":" + digest;
     }
 
     private String fullAddress(AddressDto address) {

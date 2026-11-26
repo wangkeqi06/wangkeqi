@@ -16,7 +16,8 @@ public interface ProductQueryFeign {
                   @RequestParam(required = false) Double maxPrice,
                   @RequestParam(defaultValue = "1") Integer pageNum,
                   @RequestParam(defaultValue = "6") Integer pageSize,
-                  @RequestParam(defaultValue = "sales_desc") String sort);
+                  @RequestParam(defaultValue = "sales_desc") String sort,
+                  @RequestParam(required = false) Long categoryId);
 
     @GetMapping("/api/product/v1/detail/{id}")
     JsonData detail(@PathVariable Long id);

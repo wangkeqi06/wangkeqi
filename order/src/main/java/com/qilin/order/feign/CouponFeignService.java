@@ -22,4 +22,7 @@ public interface CouponFeignService {
 
     @PostMapping("/api/coupon/v1/internal/release/{orderNo}")
     JsonData release(@PathVariable String orderNo);
+
+    @PostMapping("/api/coupon/v1/internal/restore/{orderNo}")
+    JsonData restore(@PathVariable String orderNo);
 }

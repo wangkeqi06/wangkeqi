@@ -136,6 +136,10 @@ function parseEvent(block: string) {
   } else if (event === 'cards') {
     cards.value = data.items || []
   } else if (event === 'error') {
+    const assistant = messages.value[messages.value.length - 1]
+    if (assistant?.role === 'ASSISTANT' && !assistant.content) {
+      assistant.content = data.message || 'AI 生成失败，请重试。'
+    }
     error.value = data.message || 'AI 生成失败'
   }
 }

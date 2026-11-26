@@ -14,9 +14,12 @@ public final class OrderStateMachine {
             OrderStatusEnum.SHIPPED, EnumSet.of(OrderStatusEnum.FINISHED, OrderStatusEnum.AFTER_SALE),
             OrderStatusEnum.FINISHED, EnumSet.of(OrderStatusEnum.AFTER_SALE),
             OrderStatusEnum.AFTER_SALE, EnumSet.of(OrderStatusEnum.REFUNDING, OrderStatusEnum.PAID,
-                    OrderStatusEnum.SHIPPED, OrderStatusEnum.FINISHED),
-            OrderStatusEnum.REFUNDING, EnumSet.of(OrderStatusEnum.REFUNDED),
+                    OrderStatusEnum.SHIPPED, OrderStatusEnum.FINISHED, OrderStatusEnum.RETURNING),
+            OrderStatusEnum.RETURNING, EnumSet.of(OrderStatusEnum.REFUNDING),
+            OrderStatusEnum.REFUNDING, EnumSet.of(OrderStatusEnum.REFUNDED,
+                    OrderStatusEnum.PARTIALLY_REFUNDED),
             OrderStatusEnum.REFUNDED, EnumSet.noneOf(OrderStatusEnum.class),
+            OrderStatusEnum.PARTIALLY_REFUNDED, EnumSet.of(OrderStatusEnum.AFTER_SALE),
             OrderStatusEnum.CANCELED, EnumSet.noneOf(OrderStatusEnum.class)
     );
 

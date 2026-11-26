@@ -120,11 +120,12 @@ public class ProductController {
      */
     @PutMapping("/internal/stock/reduce")
     public JsonData reduceStock(@RequestHeader("X-Internal-Token") String token,
+                                @RequestHeader(value = "X-Operation-Key", required = false) String operationKey,
                                 @RequestParam Long productId,
                                 @RequestParam Long skuId,
                                 @RequestParam Integer num) {
         verifyInternalToken(token);
-        productService.reduceStock(productId, skuId, num);
+        productService.reduceStock(productId, skuId, num, operationKey);
         return JsonData.ok();
     }
 
@@ -138,7 +139,7 @@ public class ProductController {
                                   @RequestParam Long skuId,
                                   @RequestParam Integer num) {
         verifyInternalToken(token);
-        productService.rollbackStock(productId, skuId, num);
+        productService.rollbackStock(productId, skuId, num, operationKey);
         return JsonData.ok();
     }
 

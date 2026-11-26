@@ -33,6 +33,10 @@ class OrderStateMachineTest {
         assertTrue(OrderStateMachine.canTransition(3, 5));
         assertTrue(OrderStateMachine.canTransition(5, 6));
         assertTrue(OrderStateMachine.canTransition(6, 7));
+        assertTrue(OrderStateMachine.canTransition(6, 9));
+        assertTrue(OrderStateMachine.canTransition(9, 5));
+        assertTrue(OrderStateMachine.canTransition(5, 8));
+        assertTrue(OrderStateMachine.canTransition(8, 6));
         assertFalse(OrderStateMachine.canTransition(7, 1));
     }
 }

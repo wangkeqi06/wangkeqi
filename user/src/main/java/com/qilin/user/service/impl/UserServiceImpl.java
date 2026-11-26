@@ -15,6 +15,7 @@ import com.qilin.common.exception.BizException;
 import com.qilin.user.config.MailProperties;
 import com.qilin.user.dao.UserDao;
 import com.qilin.user.dto.AdminStatusRequest;
+import com.qilin.user.dto.AdminRoleRequest;
 import com.qilin.user.dto.BindEmailRequest;
 import com.qilin.user.dto.PasswordChangeRequest;
 import com.qilin.user.dto.PasswordResetRequest;
@@ -448,6 +449,33 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             TokenStore.revokeUserTokens(target.getId());
         }
         auditProfile(target.getId(), operatorId, "ADMIN_STATUS", request.getReason());
+        return JsonData.ok();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public JsonData updateUserRole(AdminRoleRequest request, Long operatorId) {
+        if (request == null || request.getUserId() == null || request.getRole() == null
+                || request.getRole() < 0 || request.getRole() > 2) {
+            throw new BizException(400, "角色参数不正确");
+        }
+        User target = getById(request.getUserId());
+        if (target == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        if (target.getRole() != null && target.getRole() == 1 && request.getRole() != 1) {
+            Long adminCount = userDao.selectCount(Wrappers.lambdaQuery(User.class)
+                    .eq(User::getRole, 1).eq(User::getStatus, 1));
+            if (adminCount <= 1) {
+                throw new BizException(400, "不能降级最后一个可用管理员");
+            }
+        }
+        target.setRole(request.getRole());
+        target.setUpdateTime(new Date());
+        updateById(target);
+        TokenStore.revokeUserTokens(target.getId());
+        auditProfile(target.getId(), operatorId, "ADMIN_ROLE",
+                "角色调整为 " + request.getRole() + "；" + StrUtil.blankToDefault(request.getReason(), ""));
         return JsonData.ok();
     }
 

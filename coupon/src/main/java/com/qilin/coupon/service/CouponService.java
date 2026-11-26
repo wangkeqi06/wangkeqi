@@ -51,7 +51,8 @@ public class CouponService {
         return jdbc.queryForList("""
                 SELECT id, name, type, threshold_amount AS thresholdAmount,
                        discount_amount AS discountAmount, discount_rate AS discountRate,
-                       scope_type AS scopeType, start_time AS startTime, end_time AS endTime,
+                       scope_type AS scopeType, category_id AS categoryId, product_ids AS productIds,
+                       start_time AS startTime, end_time AS endTime,
                        total_quantity AS totalQuantity, claimed_quantity AS claimedQuantity,
                        per_user_limit AS perUserLimit, status, create_time AS createTime
                 FROM coupon_template
@@ -113,7 +114,7 @@ public class CouponService {
                 WHERE cu.id=?
                 """, request.getCouponRecordId());
         assertOwnerAndUsable(row, userId);
-        assertScope(row, request.getProductIds());
+        assertScope(row, request.getProductIds(), request.getCategoryIds());
         try {
             return CouponCalculator.discount(
                     String.valueOf(row.get("type")),
@@ -214,6 +215,35 @@ public class CouponService {
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public boolean restoreUsed(String orderNo) {
+        String key = "restore:" + orderNo;
+        Map<String, Object> old = operation(key);
+        if (old != null) {
+            return true;
+        }
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT id, status FROM coupon_user WHERE order_no=? FOR UPDATE", orderNo);
+        if (rows.isEmpty()) {
+            return true;
+        }
+        Map<String, Object> row = rows.get(0);
+        int status = number(row.get("status"));
+        if (status == 0) {
+            writeOperation(key, "RESTORE", ((Number) row.get("id")).longValue(), orderNo, "ALREADY_RESTORED");
+            return true;
+        }
+        require(status == 2, "优惠券当前状态不能返还");
+        int updated = jdbc.update("""
+                UPDATE coupon_user
+                SET status=0, order_no=NULL, lock_time=NULL, use_time=NULL
+                WHERE id=? AND status=2
+                """, row.get("id"));
+        require(updated == 1, "优惠券返还失败，请重试");
+        writeOperation(key, "RESTORE", ((Number) row.get("id")).longValue(), orderNo, "RESTORED");
+        return true;
+    }
+
+    @Transactional(rollbackFor = Exception.class)
     public Long create(CouponCreateRequest request, Long adminId) {
         validateTemplate(request);
         String products = request.getProductIds() == null ? null : request.getProductIds().stream()
@@ -274,11 +304,21 @@ public class CouponService {
         require(LocalDateTime.now().isBefore(localDateTime(row.get("expire_time"))), "优惠券已过期");
     }
 
-    private void assertScope(Map<String, Object> row, List<Long> productIds) {
+    private void assertScope(Map<String, Object> row, List<Long> productIds,
+                             List<Long> categoryIds) {
         String scope = String.valueOf(row.get("scope_type"));
         if ("ALL".equalsIgnoreCase(scope)) {
             return;
         }
+        if ("CATEGORY".equalsIgnoreCase(scope)) {
+            Object configuredCategory = row.get("category_id");
+            require(configuredCategory != null && categoryIds != null
+                            && categoryIds.stream().map(String::valueOf)
+                            .anyMatch(String.valueOf(configuredCategory)::equals),
+                    "优惠券不适用于当前商品");
+            return;
+        }
+        require("PRODUCT".equalsIgnoreCase(scope), "优惠券适用范围配置错误");
         String configured = row.get("product_ids") == null ? "" : String.valueOf(row.get("product_ids"));
         if (configured.isBlank() || productIds == null || productIds.isEmpty()) {
             throw new BizException(400, "优惠券不适用于当前商品");
@@ -300,6 +340,7 @@ public class CouponService {
     }
 
     private void validateTemplate(CouponCreateRequest request) {
+        validateScope(request);
         if (request == null || request.getName() == null || request.getName().isBlank()
                 || request.getType() == null || request.getScopeType() == null
                 || request.getStartTime() == null || request.getEndTime() == null
@@ -322,6 +363,23 @@ public class CouponService {
                 || request.getDiscountRate().compareTo(BigDecimal.ZERO) <= 0
                 || request.getDiscountRate().compareTo(BigDecimal.valueOf(100)) >= 0)) {
             throw new BizException(400, "折扣率必须大于 0 且小于 100");
+        }
+    }
+
+    private void validateScope(CouponCreateRequest request) {
+        if (request == null || request.getScopeType() == null) {
+            throw new BizException(400, "优惠券适用范围不能为空");
+        }
+        String scope = request.getScopeType().toUpperCase();
+        if (!scope.equals("ALL") && !scope.equals("PRODUCT") && !scope.equals("CATEGORY")) {
+            throw new BizException(400, "优惠券适用范围不支持");
+        }
+        if (scope.equals("CATEGORY") && request.getCategoryId() == null) {
+            throw new BizException(400, "分类券必须选择分类");
+        }
+        if (scope.equals("PRODUCT")
+                && (request.getProductIds() == null || request.getProductIds().isEmpty())) {
+            throw new BizException(400, "商品券必须选择商品");
         }
     }
 

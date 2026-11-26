@@ -1,9 +1,11 @@
 package com.qilin.order.controller;
 
 import com.qilin.common.annotation.AdminOnly;
+import com.qilin.common.constants.Constants;
 import com.qilin.common.utils.JsonData;
 import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.order.dto.AfterSaleRequest;
+import com.qilin.order.dto.LogisticsEventRequest;
 import com.qilin.order.dto.ShipRequest;
 import com.qilin.order.dto.SeckillOrderDto;
 import com.qilin.order.service.OrderLifecycleService;
@@ -52,6 +54,14 @@ public class OrderLifecycleController {
         return JsonData.ok(lifecycleService.afterSales(userId()));
     }
 
+    @PutMapping("/after-sales/{afterSaleNo}/return-shipping")
+    public JsonData submitReturnShipping(@PathVariable String afterSaleNo,
+                                         @RequestParam String company,
+                                         @RequestParam String trackingNo) {
+        lifecycleService.submitReturnShipping(afterSaleNo, company, trackingNo, userId());
+        return JsonData.ok();
+    }
+
     @GetMapping("/notifications")
     public JsonData notifications() {
         return JsonData.ok(lifecycleService.notifications(userId()));
@@ -63,20 +73,27 @@ public class OrderLifecycleController {
         return JsonData.ok();
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @PutMapping("/admin/ship")
     public JsonData ship(@RequestBody ShipRequest request) {
         lifecycleService.ship(request, userId());
         return JsonData.ok();
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
+    @PostMapping("/admin/logistics/events")
+    public JsonData addLogisticsEvent(@RequestBody LogisticsEventRequest request) {
+        lifecycleService.addLogisticsEvent(request, userId());
+        return JsonData.ok();
+    }
+
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @GetMapping("/admin/after-sales")
     public JsonData allAfterSales() {
         return JsonData.ok(lifecycleService.allAfterSales());
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @PutMapping("/admin/after-sales/{afterSaleNo}/audit")
     public JsonData audit(@PathVariable String afterSaleNo,
                           @RequestParam boolean approved,
@@ -85,7 +102,14 @@ public class OrderLifecycleController {
         return JsonData.ok();
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
+    @PutMapping("/admin/after-sales/{afterSaleNo}/return-received")
+    public JsonData returnReceived(@PathVariable String afterSaleNo) {
+        lifecycleService.returnReceived(afterSaleNo, userId());
+        return JsonData.ok();
+    }
+
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @PutMapping("/admin/after-sales/{afterSaleNo}/refunded")
     public JsonData markRefunded(@PathVariable String afterSaleNo) {
         lifecycleService.markRefunded(afterSaleNo, userId());

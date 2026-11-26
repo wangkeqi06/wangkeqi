@@ -32,6 +32,8 @@ export function orderStatus(status: number): string {
     4: '已发货',
     5: '售后中',
     6: '退款中',
-    7: '已退款'
+    7: '已退款',
+    8: '退货中',
+    9: '部分退款'
   } as Record<number, string>)[status] || '未知状态'
 }

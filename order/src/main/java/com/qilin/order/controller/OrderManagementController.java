@@ -1,6 +1,7 @@
 package com.qilin.order.controller;
 
 import com.qilin.common.annotation.AdminOnly;
+import com.qilin.common.constants.Constants;
 import com.qilin.common.utils.JsonData;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,7 +28,7 @@ public class OrderManagementController {
         this.jdbcTemplate = jdbcTemplate;
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @GetMapping("/admin/page")
     public JsonData adminPage(@RequestParam(required = false) Integer status,
                               @RequestParam(required = false) String keyword,
@@ -55,7 +56,8 @@ public class OrderManagementController {
         List<Map<String, Object>> records = jdbcTemplate.queryForList("""
                 SELECT o.id, o.order_no, o.user_id, o.user_name, o.receiver_name,
                        o.receiver_phone, o.receiver_address, o.pay_amount,
-                       o.status, o.pay_no, o.create_time, o.pay_time
+                       o.refunded_amount, o.status, o.pay_no, o.create_time, o.pay_time,
+                       o.shipping_company, o.tracking_no, o.shipped_time
                 FROM orders o
                 """ + where + " ORDER BY o.create_time DESC LIMIT ? OFFSET ?", args.toArray());
 
@@ -67,14 +69,16 @@ public class OrderManagementController {
         return JsonData.ok(data);
     }
 
-    @AdminOnly
+    @AdminOnly(roles = {Constants.UserRoleEnum.ADMIN, Constants.UserRoleEnum.OPERATOR})
     @GetMapping("/admin/stats")
     public JsonData stats() {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("totalOrders", count("SELECT COUNT(*) FROM orders"));
-        data.put("paidOrders", count("SELECT COUNT(*) FROM orders WHERE status IN (1,3,4,5,6)"));
+        data.put("paidOrders", count(
+                "SELECT COUNT(*) FROM orders WHERE status IN (1,3,4,5,6,7,9)"));
         data.put("revenue", decimal(
-                "SELECT COALESCE(SUM(pay_amount),0) FROM orders WHERE status IN (1,3,4,5,6)"));
+                "SELECT COALESCE(SUM(pay_amount-refunded_amount),0) FROM orders "
+                        + "WHERE status IN (1,3,4,5,6,7,9)"));
         data.put("todayOrders", count(
                 "SELECT COUNT(*) FROM orders WHERE DATE(create_time)=CURRENT_DATE"));
         return JsonData.ok(data);

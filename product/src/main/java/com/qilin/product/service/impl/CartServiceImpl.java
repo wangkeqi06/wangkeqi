@@ -268,6 +268,15 @@ public class CartServiceImpl implements CartService {
         redisTemplate.opsForHash().delete(cartKey(), itemKey);
     }
 
+    @Override
+    public void removePurchased(Long userId, Long productId, Long skuId) {
+        if (userId == null || productId == null || skuId == null) {
+            throw new BizException(BizCodeEnum.PRODUCT_PARAM_ERROR);
+        }
+        redisTemplate.opsForHash().delete(CART_KEY_PREFIX + userId,
+                cartField(productId, skuId));
+    }
+
     /**
      * 清空购物车
      */

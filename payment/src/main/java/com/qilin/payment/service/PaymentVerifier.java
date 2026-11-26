@@ -29,4 +29,17 @@ public final class PaymentVerifier {
         return refund.setScale(2, RoundingMode.HALF_UP)
                 .compareTo(paid.setScale(2, RoundingMode.HALF_UP)) <= 0;
     }
+
+    public static boolean cumulativeRefundAllowed(BigDecimal paid, BigDecimal alreadyRefunded,
+                                                   BigDecimal refund) {
+        if (paid == null || alreadyRefunded == null || refund == null
+                || paid.compareTo(BigDecimal.ZERO) <= 0
+                || alreadyRefunded.compareTo(BigDecimal.ZERO) < 0
+                || refund.compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        return alreadyRefunded.setScale(2, RoundingMode.HALF_UP)
+                .add(refund.setScale(2, RoundingMode.HALF_UP))
+                .compareTo(paid.setScale(2, RoundingMode.HALF_UP)) <= 0;
+    }
 }

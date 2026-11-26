@@ -34,6 +34,8 @@ public interface CartService {
      */
     void remove(String itemKey);
 
+    void removePurchased(Long userId, Long productId, Long skuId);
+
     /**
      * 清空购物车
      */

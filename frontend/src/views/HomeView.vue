@@ -6,6 +6,7 @@ import { useUiStore } from '../stores/ui'
 
 const ui = useUiStore()
 const products = ref<any[]>([])
+const totalProducts = ref(0)
 const categories = ref<any[]>([])
 const brands = ref<any[]>([])
 const activeCategory = ref<number | null>(null)
@@ -18,6 +19,7 @@ async function loadProducts() {
     params: { pageNum: 1, pageSize: 8, categoryId: activeCategory.value, sort: 'sales_desc' }
   }) as unknown as any
   products.value = data.records || []
+  totalProducts.value = data.total || products.value.length
   loading.value = false
 }
 
@@ -45,6 +47,7 @@ onMounted(async () => {
 <template>
   <section class="hero">
     <div class="hero-copy">
+      <RouterLink to="/seckill" class="text-button">FLASH SALE · 限时秒杀 →</RouterLink>
       <span class="eyebrow">CURATED FOR EVERYDAY</span>
       <h1>好物有序，<br />生活有光。</h1>
       <p>麒麟商城以克制而清晰的方式，连接真实品牌、可靠履约与每一次值得的购买。</p>
@@ -56,7 +59,7 @@ onMounted(async () => {
     <div class="hero-art">
       <img :src="'/assets/products/real/iphone16pro.jpg'" alt="Apple iPhone 16 Pro" />
       <div class="hero-stat">
-        <strong>45+</strong>
+        <strong>{{ totalProducts }}+</strong>
         <span>真实品牌精选商品</span>
       </div>
     </div>

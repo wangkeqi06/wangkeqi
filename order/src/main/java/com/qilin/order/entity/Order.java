@@ -35,7 +35,10 @@ public class Order extends Model<Order> {
     private BigDecimal discountAmount;
     //实付金额
     private BigDecimal payAmount;
+    private BigDecimal refundedAmount;
     private Long couponRecordId;
+    private Integer pointsUsed;
+    private BigDecimal pointsDiscountAmount;
     private Long activityId;
     //状态: 0待支付 1已支付 2已取消 3已完成
     private Integer status;

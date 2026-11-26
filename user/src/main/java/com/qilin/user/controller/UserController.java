@@ -7,6 +7,8 @@ import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.common.vo.LoginUser;
 import com.qilin.user.config.MailProperties;
 import com.qilin.user.dto.AdminStatusRequest;
+import com.qilin.user.dto.AdminRoleRequest;
+import com.qilin.user.dto.PointsChangeRequest;
 import com.qilin.user.dto.BindEmailRequest;
 import com.qilin.user.dto.EmailCodeRequest;
 import com.qilin.user.dto.PasswordChangeRequest;
@@ -15,6 +17,7 @@ import com.qilin.user.dto.ProfileUpdateRequest;
 import com.qilin.user.dto.UserDto;
 import com.qilin.user.service.UserService;
 import com.qilin.user.service.ImageCaptchaService;
+import com.qilin.user.service.PointsService;
 import com.qilin.user.vo.UserVo;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -55,8 +58,14 @@ public class UserController {
     @Autowired
     private MailProperties mailProperties;
 
+    @Autowired
+    private PointsService pointsService;
+
     @Value("${qilin.cookie.secure:false}")
     private boolean secureCookie;
+
+    @Value("${qilin.internal.token}")
+    private String internalToken;
 
     /**
      * 注册
@@ -160,6 +169,26 @@ public class UserController {
     @PutMapping("/admin/users/status")
     public JsonData updateUserStatus(@RequestBody AdminStatusRequest request) {
         return userService.updateUserStatus(request, LoginUserHolder.get().getId());
+    }
+
+    @AdminOnly
+    @PutMapping("/admin/users/role")
+    public JsonData updateUserRole(@RequestBody AdminRoleRequest request) {
+        return userService.updateUserRole(request, LoginUserHolder.get().getId());
+    }
+
+    @GetMapping("/points")
+    public JsonData points() {
+        return JsonData.ok(pointsService.wallet(LoginUserHolder.get().getId()));
+    }
+
+    @PostMapping("/internal/points/change")
+    public JsonData changePoints(@RequestHeader("X-Internal-Token") String token,
+                                 @RequestBody PointsChangeRequest request) {
+        if (token == null || internalToken == null || !token.equals(internalToken)) {
+            throw new com.qilin.common.exception.BizException(403, "禁止访问");
+        }
+        return JsonData.ok(pointsService.change(request));
     }
 
     private void writeAuthCookie(HttpServletResponse response, String token) {

@@ -1,0 +1,16 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false"
+                 name="Qilin All"
+                 type="CompoundRunConfigurationType"
+                 factoryName="Compound Run Configuration">
+    <toRun name="UserApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="ProductApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="CouponApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="PaymentApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="OrderApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="SeckillApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="AiApp" type="SpringBootApplicationConfigurationType" />
+    <toRun name="GatewayApp" type="SpringBootApplicationConfigurationType" />
+    <method v="2" />
+  </configuration>
+</component>

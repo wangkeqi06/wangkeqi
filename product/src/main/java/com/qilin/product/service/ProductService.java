@@ -58,9 +58,13 @@ public interface ProductService extends IService<Product> {
      */
     boolean reduceStock(Long productId, Long skuId, Integer num);
 
+    boolean reduceStock(Long productId, Long skuId, Integer num, String operationKey);
+
     /**
      * 回滚库存,供订单服务调用
      */
     boolean rollbackStock(Long productId, Long skuId, Integer num);
+
+    boolean rollbackStock(Long productId, Long skuId, Integer num, String operationKey);
 
 }

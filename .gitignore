@@ -12,6 +12,7 @@ logs/
 *.bmp
 *.rdb
 artifacts/
+.backup/
 *.pid
 hs_err_pid*
 

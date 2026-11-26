@@ -12,4 +12,5 @@ public class CouponOrderDto {
     private String orderNo;
     private BigDecimal orderAmount;
     private List<Long> productIds;
+    private List<Long> categoryIds;
 }

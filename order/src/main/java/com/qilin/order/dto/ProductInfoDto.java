@@ -13,6 +13,7 @@ import java.util.List;
 public class ProductInfoDto {
 
     private Long id;
+    private Long categoryId;
     private String name;
     private String mainImg;
     private BigDecimal price;

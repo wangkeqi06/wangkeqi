@@ -1,7 +1,7 @@
 # Shared runtime configuration.
 # Secrets and machine-specific endpoints belong in config/.env (see .env.example).
 
-ip: ${SHOP_IP:127.0.0.1}
+ip: ${SHOP_IP:192.168.160.128}
 
 spring:
   data:
@@ -53,7 +53,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,metrics
   endpoint:
     health:
       show-details: never

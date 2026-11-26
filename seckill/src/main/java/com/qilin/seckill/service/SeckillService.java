@@ -129,7 +129,6 @@ public class SeckillService {
         long ttl = Math.max(3600, Duration.between(LocalDateTime.now(),
                 localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
         redis.opsForValue().set(STOCK_PREFIX + activityId, String.valueOf(stock), Duration.ofSeconds(ttl));
-        redis.delete(USER_PREFIX + activityId);
         jdbc.update("UPDATE seckill_activity SET status=1 WHERE id=? AND status IN (0,1,4)", activityId);
     }
 
@@ -180,7 +179,7 @@ public class SeckillService {
         long ttl = Math.max(3600, Duration.between(now,
                 localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
         Long result = redis.execute(new DefaultRedisScript<>(RESERVE_LUA, Long.class),
-                List.of(STOCK_PREFIX + activityId, USER_PREFIX + activityId),
+                List.of(STOCK_PREFIX + activityId, userKey(activityId, userId)),
                 String.valueOf(ttl), String.valueOf(number(activity.get("per_user_limit"))));
         long code = result == null ? -3 : result;
         if (code < 0) {
@@ -238,6 +237,7 @@ public class SeckillService {
         try {
             Map<String, Object> orderRequest = new LinkedHashMap<>();
             orderRequest.put("userId", message.getUserId());
+            orderRequest.put("requestId", message.getRequestId());
             orderRequest.put("activityId", message.getActivityId());
             orderRequest.put("addressId", message.getAddressId());
             orderRequest.put("productId", message.getProductId());
@@ -319,8 +319,12 @@ public class SeckillService {
         long ttl = 7 * 24 * 3600;
         redis.execute(new DefaultRedisScript<>(RELEASE_LUA, Long.class),
                 List.of(RESERVATION_PREFIX + reservationToken,
-                        STOCK_PREFIX + activityId, USER_PREFIX + activityId),
+                        STOCK_PREFIX + activityId, userKey(activityId, userId)),
                 String.valueOf(ttl));
+    }
+
+    static String userKey(Long activityId, Long userId) {
+        return USER_PREFIX + activityId + ":" + userId;
     }
 
     private void ensurePreheated(Map<String, Object> activity) {

@@ -5,6 +5,7 @@ import com.qilin.common.utils.JsonData;
 import com.qilin.common.vo.LoginUser;
 import com.qilin.user.dto.UserDto;
 import com.qilin.user.dto.AdminStatusRequest;
+import com.qilin.user.dto.AdminRoleRequest;
 import com.qilin.user.dto.BindEmailRequest;
 import com.qilin.user.dto.PasswordChangeRequest;
 import com.qilin.user.dto.PasswordResetRequest;
@@ -47,4 +48,6 @@ public interface UserService extends IService<User> {
     List<UserVo> adminUsers(String keyword, Integer status);
 
     JsonData updateUserStatus(AdminStatusRequest request, Long operatorId);
+
+    JsonData updateUserRole(AdminRoleRequest request, Long operatorId);
 }

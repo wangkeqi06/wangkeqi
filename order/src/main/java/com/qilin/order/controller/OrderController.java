@@ -67,8 +67,9 @@ public class OrderController {
      * 注意：这不是"支付成功"，只是拿到一张待支付的账单。
      */
     @PostMapping("/pay/{orderNo}")
-    public JsonData pay(@PathVariable String orderNo) {
-        return JsonData.ok(orderService.pay(orderNo));
+    public JsonData pay(@PathVariable String orderNo,
+                        @RequestParam(required = false) String channel) {
+        return JsonData.ok(orderService.pay(orderNo, channel));
     }
 
     /**

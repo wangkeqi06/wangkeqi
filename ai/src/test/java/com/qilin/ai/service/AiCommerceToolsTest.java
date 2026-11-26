@@ -22,7 +22,7 @@ class AiCommerceToolsTest {
         when(order.orders(42L, 3, 10)).thenReturn(JsonData.ok(List.of()));
         AiCommerceTools tools = new AiCommerceTools(42L, product, order, coupon);
 
-        tools.getMyOrders(3);
+        tools.getMyOrders("3");
 
         verify(order).orders(42L, 3, 10);
     }

@@ -10,6 +10,7 @@ import lombok.Data;
 @Data
 public class OrderItemVo {
 
+    private Long id;
     private Long productId;
     private Long skuId;
     private String productName;

@@ -65,6 +65,11 @@ public class CouponController {
         return JsonData.ok(couponService.release(orderNo));
     }
 
+    @PostMapping("/internal/restore/{orderNo}")
+    public JsonData restore(@PathVariable String orderNo) {
+        return JsonData.ok(couponService.restoreUsed(orderNo));
+    }
+
     @GetMapping("/internal/ai/center")
     public JsonData aiCenter() {
         return JsonData.ok(couponService.center());

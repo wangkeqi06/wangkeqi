@@ -35,6 +35,11 @@ public interface OrderService extends IService<Order> {
     Map<String, Object> pay(String orderNo);
 
     /**
+     * 使用指定支付渠道发起支付；channel 为空时使用服务端默认渠道。
+     */
+    Map<String, Object> pay(String orderNo, String channel);
+
+    /**
      * 支付回调（由支付中心服务端调用，需要验签 + 对金额 + 幂等）
      */
     boolean payNotify(Map<String, String> params);

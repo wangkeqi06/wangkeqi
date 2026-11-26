@@ -1,5 +1,7 @@
 package com.qilin.common.annotation;
 
+import com.qilin.common.constants.Constants.UserRoleEnum;
+
 import java.lang.annotation.ElementType;
 import java.lang.annotation.Retention;
 import java.lang.annotation.RetentionPolicy;
@@ -21,4 +23,5 @@ import java.lang.annotation.Target;
 @Target({ElementType.METHOD, ElementType.TYPE})
 @Retention(RetentionPolicy.RUNTIME)
 public @interface AdminOnly {
+    UserRoleEnum[] roles() default {UserRoleEnum.ADMIN};
 }

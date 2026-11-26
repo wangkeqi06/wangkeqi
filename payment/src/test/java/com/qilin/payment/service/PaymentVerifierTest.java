@@ -16,5 +16,9 @@ class PaymentVerifierTest {
         assertFalse(PaymentVerifier.amountMatches(new BigDecimal("99.90"), "not-a-number"));
         assertTrue(PaymentVerifier.refundAllowed(new BigDecimal("100.00"), new BigDecimal("100")));
         assertFalse(PaymentVerifier.refundAllowed(new BigDecimal("100.00"), new BigDecimal("100.01")));
+        assertTrue(PaymentVerifier.cumulativeRefundAllowed(
+                new BigDecimal("100.00"), new BigDecimal("70.00"), new BigDecimal("30.00")));
+        assertFalse(PaymentVerifier.cumulativeRefundAllowed(
+                new BigDecimal("100.00"), new BigDecimal("70.00"), new BigDecimal("30.01")));
     }
 }

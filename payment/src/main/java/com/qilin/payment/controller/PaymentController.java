@@ -9,6 +9,7 @@ import com.qilin.common.vo.LoginUser;
 import com.qilin.payment.dto.CreatePaymentRequest;
 import com.qilin.payment.entity.PaymentOrder;
 import com.qilin.payment.service.PaymentService;
+import com.qilin.payment.service.PaymentVerifier;
 import com.qilin.payment.config.PaymentProperties;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -21,8 +22,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.http.MediaType;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -54,8 +60,9 @@ public class PaymentController {
         data.put("amount", order.getAmount());
         data.put("status", order.getStatus());
         data.put("channel", order.getChannel());
-        data.put("payUrl", paymentService.buildPayUrl(order));
-        data.put("payHtml", paymentService.checkoutHtml(order));
+        boolean pending = order.getStatus() != null && order.getStatus() == 0;
+        data.put("payUrl", pending ? paymentService.buildPayUrl(order) : null);
+        data.put("payHtml", pending ? paymentService.checkoutHtml(order) : null);
         data.put("mock", "MOCK".equals(order.getChannel()));
         return JsonData.ok(data);
     }
@@ -72,6 +79,22 @@ public class PaymentController {
         data.put("status", order.getStatus());
         data.put("payTime", order.getPayTime());
         return JsonData.ok(data);
+    }
+
+    @GetMapping(value = "/alipay/form/{payNo}", produces = MediaType.TEXT_HTML_VALUE)
+    public String alipayForm(@PathVariable String payNo) {
+        PaymentOrder order = requireOwnPayment(payNo);
+        if (!"ALIPAY".equals(order.getChannel())) {
+            throw new BizException(400, "该支付单不是支付宝渠道");
+        }
+        if (order.getStatus() == null || order.getStatus() != 0) {
+            throw new BizException(BizCodeEnum.PAY_STATUS_ERROR);
+        }
+        String html = paymentService.checkoutHtml(order);
+        if (html == null || html.isBlank()) {
+            throw new BizException(502, "支付宝未返回收银台页面");
+        }
+        return html;
     }
 
     @GetMapping("/by-order/{orderNo}")
@@ -112,8 +135,7 @@ public class PaymentController {
     @PostMapping(value = "/alipay/notify", produces = MediaType.TEXT_PLAIN_VALUE)
     public String alipayNotify(@RequestParam Map<String, String> params) {
         try {
-            if (properties.getAlipayPublicKey() == null || properties.getAlipayPublicKey().isBlank()
-                    || !AlipaySignature.rsaCheckV1(params, properties.getAlipayPublicKey(), "UTF-8", "RSA2")) {
+            if (!verifyAlipaySignature(params)) {
                 return "failure";
             }
             if (!equalsConfigured(properties.getAlipayAppId(), params.get("app_id"))
@@ -132,6 +154,34 @@ public class PaymentController {
         }
     }
 
+    @GetMapping("/alipay/return")
+    public ResponseEntity<Void> alipayReturn(@RequestParam Map<String, String> params) {
+        String target = "/orders?payment=failed";
+        try {
+            if (verifyAlipaySignature(params)
+                    && equalsConfigured(properties.getAlipayAppId(), params.get("app_id"))
+                    && equalsOptional(properties.getAlipaySellerId(), params.get("seller_id"))) {
+                String payNo = params.get("out_trade_no");
+                PaymentOrder order = paymentService.getByPayNo(payNo);
+                if (order != null && "ALIPAY".equals(order.getChannel())
+                        && PaymentVerifier.amountMatches(order.getAmount(), params.get("total_amount"))) {
+                    if ("TRADE_SUCCESS".equals(params.get("trade_status"))
+                            || "TRADE_FINISHED".equals(params.get("trade_status"))) {
+                        paymentService.confirmAlipay(order.getPayNo(), params.get("trade_no"),
+                                new BigDecimal(params.get("total_amount")));
+                    } else {
+                        paymentService.queryRemote(order.getPayNo());
+                    }
+                    target = "/orders/"
+                            + URLEncoder.encode(order.getOrderNo(), StandardCharsets.UTF_8);
+                }
+            }
+        } catch (Exception ignored) {
+            // The signed notification and reconciliation jobs remain the fallback.
+        }
+        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(target)).build();
+    }
+
     @PostMapping("/internal/query/{payNo}")
     public JsonData query(@RequestHeader("X-Internal-Token") String token,
                           @PathVariable String payNo) {
@@ -145,13 +195,7 @@ public class PaymentController {
                            @RequestParam BigDecimal amount,
                            @RequestParam(required = false) String refundNo) {
         verifyInternalToken(token);
-        PaymentOrder order = paymentService.refund(payNo, amount, refundNo);
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("payNo", order.getPayNo());
-        data.put("refundNo", order.getRefundNo());
-        data.put("refundStatus", order.getRefundStatus());
-        data.put("refundTime", order.getRefundTime());
-        return JsonData.ok(data);
+        return JsonData.ok(paymentService.refund(payNo, amount, refundNo));
     }
 
     private PaymentOrder requireOwnPayment(String payNo) {
@@ -185,5 +229,11 @@ public class PaymentController {
 
     private boolean equalsOptional(String expected, String actual) {
         return expected == null || expected.isBlank() || expected.equals(actual);
+    }
+
+    private boolean verifyAlipaySignature(Map<String, String> params) throws Exception {
+        return properties.getAlipayPublicKey() != null
+                && !properties.getAlipayPublicKey().isBlank()
+                && AlipaySignature.rsaCheckV1(params, properties.getAlipayPublicKey(), "UTF-8", "RSA2");
     }
 }

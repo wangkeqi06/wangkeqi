@@ -27,6 +27,13 @@ spring:
       host: ${REDIS_HOST:${ip}}
       port: ${REDIS_PORT:6379}
       password: ${REDIS_PASSWORD:}
+  cloud:
+    discovery:
+      client:
+        simple:
+          instances:
+            order-service:
+              - uri: ${ORDER_SERVICE_URL:http://${ip}:8002}
 
 mybatis-plus:
   global-config:

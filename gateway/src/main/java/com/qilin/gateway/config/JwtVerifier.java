@@ -5,7 +5,8 @@ import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.annotation.PostConstruct;
 import lombok.Data;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.context.annotation.Configuration;
 
@@ -21,11 +22,12 @@ import java.nio.charset.StandardCharsets;
  * 所以这里只把"验签"这几行复制过来，密钥仍然从同一份配置读（qilin.jwt.secret），
  * 保证和 user 服务签发的 token 对得上。
  */
-@Slf4j
 @Data
 @Configuration
 @ConfigurationProperties(prefix = "qilin.jwt")
 public class JwtVerifier {
+
+    private static final Logger log = LoggerFactory.getLogger(JwtVerifier.class);
 
     /** 和 user 服务完全一致的密钥 */
     private String secret;

@@ -14,4 +14,7 @@ public class AfterSaleRequest {
     private String description;
     private List<String> images;
     private BigDecimal refundAmount;
+    private String returnShippingCompany;
+    private String returnTrackingNo;
+    private List<AfterSaleItemRequest> items;
 }

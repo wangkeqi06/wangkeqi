@@ -26,6 +26,7 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -51,6 +52,9 @@ public class ProductServiceImpl extends ServiceImpl<ProductDao, Product> impleme
 
     @Autowired
     private ProductCategoryDao productCategoryDao;
+
+    @Autowired
+    private JdbcTemplate jdbcTemplate;
 
     /**
      * 前台商品列表：只查上架商品
@@ -254,8 +258,18 @@ public class ProductServiceImpl extends ServiceImpl<ProductDao, Product> impleme
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = "product:detail", key = "#productId")
     public boolean reduceStock(Long productId, Long skuId, Integer num) {
+        return reduceStock(productId, skuId, num, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = "product:detail", key = "#productId")
+    public boolean reduceStock(Long productId, Long skuId, Integer num, String operationKey) {
         if (productId == null || skuId == null || num == null || num <= 0) {
             throw new BizException(BizCodeEnum.PRODUCT_PARAM_ERROR);
+        }
+        if (!claimOperation(operationKey, "REDUCE", productId, skuId, num)) {
+            return true;
         }
         int skuRows = productSkuDao.reduceStock(productId, skuId, num);
         if (skuRows == 0) {
@@ -275,8 +289,18 @@ public class ProductServiceImpl extends ServiceImpl<ProductDao, Product> impleme
     @Transactional(rollbackFor = Exception.class)
     @CacheEvict(cacheNames = "product:detail", key = "#productId")
     public boolean rollbackStock(Long productId, Long skuId, Integer num) {
+        return rollbackStock(productId, skuId, num, null);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    @CacheEvict(cacheNames = "product:detail", key = "#productId")
+    public boolean rollbackStock(Long productId, Long skuId, Integer num, String operationKey) {
         if (productId == null || skuId == null || num == null || num <= 0) {
             throw new BizException(BizCodeEnum.PRODUCT_PARAM_ERROR);
+        }
+        if (!claimOperation(operationKey, "ROLLBACK", productId, skuId, num)) {
+            return true;
         }
         int skuRows = productSkuDao.rollbackStock(productId, skuId, num);
         if (skuRows == 0) {
@@ -287,6 +311,37 @@ public class ProductServiceImpl extends ServiceImpl<ProductDao, Product> impleme
             throw new BizException(BizCodeEnum.PRODUCT_NOT_EXIST);
         }
         return true;
+    }
+
+    /**
+     * The operation row and the stock mutation share one local transaction. A
+     * retried request therefore cannot restore the same order line twice.
+     */
+    private boolean claimOperation(String operationKey, String type,
+                                   Long productId, Long skuId, Integer num) {
+        if (StrUtil.isBlank(operationKey)) {
+            return true;
+        }
+        int inserted = jdbcTemplate.update("""
+                INSERT IGNORE INTO stock_operation
+                  (operation_key, operation_type, product_id, sku_id, quantity)
+                VALUES (?, ?, ?, ?, ?)
+                """, operationKey, type, productId, skuId, num);
+        if (inserted == 1) {
+            return true;
+        }
+        List<Map<String, Object>> existing = jdbcTemplate.queryForList("""
+                SELECT operation_type, product_id, sku_id, quantity
+                FROM stock_operation WHERE operation_key=?
+                """, operationKey);
+        if (existing.isEmpty()
+                || !type.equals(String.valueOf(existing.get(0).get("operation_type")))
+                || productId.longValue() != ((Number) existing.get(0).get("product_id")).longValue()
+                || skuId.longValue() != ((Number) existing.get(0).get("sku_id")).longValue()
+                || num.intValue() != ((Number) existing.get(0).get("quantity")).intValue()) {
+            throw new BizException(409, "库存幂等键已被不同请求占用");
+        }
+        return false;
     }
 
     /**

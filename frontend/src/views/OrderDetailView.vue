@@ -9,6 +9,7 @@ const order = ref<any>(null)
 const logistics = ref<any>(null)
 const error = ref('')
 const notice = ref('')
+const confirming = ref(false)
 const review = ref({ orderNo: '', productId: 0, rating: 5, content: '' })
 
 async function load() {
@@ -43,6 +44,21 @@ async function submitReview() {
     error.value = errorMessage(e)
   }
 }
+
+async function confirmReceipt() {
+  if (!window.confirm('确认已经收到商品吗？')) return
+  confirming.value = true
+  error.value = ''
+  try {
+    await http.put(`/order/v1/confirm/${route.params.orderNo}`)
+    notice.value = '已确认收货，订单已完成'
+    await load()
+  } catch (e) {
+    error.value = errorMessage(e)
+  } finally {
+    confirming.value = false
+  }
+}
 </script>
 
 <template>
@@ -57,6 +73,10 @@ async function submitReview() {
         <p>订单号 {{ order.orderNo }} · {{ dateTime(order.createTime) }}</p>
       </div>
       <RouterLink v-if="order.status === 0" :to="`/payment/${order.orderNo}`" class="primary-button">继续支付</RouterLink>
+      <button v-else-if="order.status === 1" class="ghost-button" disabled>等待商家发货</button>
+      <button v-else-if="order.status === 4" class="primary-button" :disabled="confirming" @click="confirmReceipt">
+        {{ confirming ? '正在确认…' : '确认收货' }}
+      </button>
     </div>
     <div class="split-layout">
       <div>

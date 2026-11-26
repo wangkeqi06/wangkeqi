@@ -34,7 +34,7 @@ router.beforeEach(async (to) => {
   if (to.meta.auth && !auth.token) {
     return { path: '/login', query: { redirect: to.fullPath } }
   }
-  if (to.meta.admin && (!auth.user || auth.user.role !== 1)) {
+  if (to.meta.admin && (!auth.user || ![1, 2].includes(auth.user.role))) {
     return { path: '/' }
   }
 })

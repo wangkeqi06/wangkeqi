@@ -33,7 +33,9 @@ public class Constants {
         SHIPPED(4, "SHIPPED", "已发货"),
         AFTER_SALE(5, "AFTER_SALE", "售后中"),
         REFUNDING(6, "REFUNDING", "退款中"),
-        REFUNDED(7, "REFUNDED", "已退款");
+        REFUNDED(7, "REFUNDED", "已退款"),
+        RETURNING(8, "RETURNING", "退货中"),
+        PARTIALLY_REFUNDED(9, "PARTIALLY_REFUNDED", "部分退款");
 
         @Getter
         private final int index;
@@ -52,6 +54,22 @@ public class Constants {
     /**
      * 商品上下架状态
      */
+    public enum UserRoleEnum {
+        MEMBER(0, "MEMBER"),
+        ADMIN(1, "ADMIN"),
+        OPERATOR(2, "OPERATOR");
+
+        @Getter
+        private final int index;
+        @Getter
+        private final String code;
+
+        UserRoleEnum(int index, String code) {
+            this.index = index;
+            this.code = code;
+        }
+    }
+
     public enum ProductStateEnum {
         OFF_SHELF(0, "OFF_SHELF", "下架"),
         ON_SALE(1, "ON_SALE", "上架");

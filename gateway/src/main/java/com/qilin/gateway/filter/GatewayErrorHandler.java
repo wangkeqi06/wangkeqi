@@ -1,7 +1,8 @@
 package com.qilin.gateway.filter;
 
 import io.netty.channel.ConnectTimeoutException;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.reactive.error.ErrorWebExceptionHandler;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
@@ -20,10 +21,11 @@ import java.util.concurrent.TimeoutException;
 /**
  * Keeps gateway failures in the same JSON envelope used by business services.
  */
-@Slf4j
 @Component
 @Order(-2)
 public class GatewayErrorHandler implements ErrorWebExceptionHandler {
+
+    private static final Logger log = LoggerFactory.getLogger(GatewayErrorHandler.class);
 
     @Override
     public Mono<Void> handle(ServerWebExchange exchange, Throwable error) {

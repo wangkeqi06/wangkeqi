@@ -6,6 +6,8 @@ describe('format helpers', () => {
     expect(money(1299.5)).toContain('1,299.50')
     expect(orderStatus(4)).toBe('已发货')
     expect(orderStatus(7)).toBe('已退款')
+    expect(orderStatus(8)).toBe('退货中')
+    expect(orderStatus(9)).toBe('部分退款')
     expect(dateTime(null)).toBe('--')
   })
 

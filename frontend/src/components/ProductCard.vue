@@ -19,7 +19,7 @@ defineProps<{
 <template>
   <RouterLink :to="`/product/${product.id}`" class="product-card">
     <div class="product-visual">
-      <img :src="product.mainImg || '/qilin-placeholder.svg'" :alt="product.name" loading="lazy" />
+      <img :src="product.mainImg || '/qilin-placeholder.svg'" :alt="product.name" decoding="async" />
       <span v-if="product.stock === 0" class="stock-flag">暂时售罄</span>
     </div>
     <div class="product-copy">

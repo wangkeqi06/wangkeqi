@@ -17,11 +17,14 @@ public class OrderVo {
     private BigDecimal totalAmount;
     private BigDecimal discountAmount;
     private BigDecimal payAmount;
+    private BigDecimal refundedAmount;
     private Integer status;
     private Integer payType;
     private String payNo;
     private Date payTime;
     private Long couponRecordId;
+    private Integer pointsUsed;
+    private BigDecimal pointsDiscountAmount;
     private String shippingCompany;
     private String trackingNo;
     private Date shippedTime;
