@@ -354,11 +354,19 @@ public class PaymentServiceImpl extends ServiceImpl<PaymentOrderDao, PaymentOrde
                     || "TRADE_FINISHED".equals(response.getTradeStatus()))) {
                 PaymentOrder confirmed = confirmAlipay(order.getPayNo(), response.getTradeNo(),
                         new BigDecimal(response.getTotalAmount()));
+                // confirmAlipay 已经把状态写成 1，这里必须同步内存对象，否则下面的 updateById 会把它写回 0
+                order.setStatus(confirmed.getStatus());
+                order.setPayTime(confirmed.getPayTime());
+                order.setThirdTradeNo(confirmed.getThirdTradeNo());
                 result.put("localStatus", confirmed.getStatus());
             }
+            // 只更新对账字段，避免整行覆盖把支付状态回滚
             order.setReconcileCount((order.getReconcileCount() == null ? 0 : order.getReconcileCount()) + 1);
             order.setLastReconcileTime(new Date());
-            updateById(order);
+            update(new LambdaUpdateWrapper<PaymentOrder>()
+                    .eq(PaymentOrder::getId, order.getId())
+                    .set(PaymentOrder::getReconcileCount, order.getReconcileCount())
+                    .set(PaymentOrder::getLastReconcileTime, order.getLastReconcileTime()));
             recordReconcile(order, response.getTradeStatus(), response.getSubMsg());
             return result;
         } catch (Exception e) {
