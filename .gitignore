@@ -6,6 +6,7 @@ target/
 
 # Runtime output and diagnostic evidence
 logs/
+_logs/
 .logs/
 .tmp/
 *.log
