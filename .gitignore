@@ -38,6 +38,7 @@ application-local.properties
 .env.local
 config/.env
 config/.env.backup-*
+config/alipay-*.txt
 config/*.local.yml
 config/*.local.yaml
 config/*.local.properties
