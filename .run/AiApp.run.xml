@@ -1,0 +1,18 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false"
+                 name="AiApp"
+                 type="SpringBootApplicationConfigurationType"
+                 factoryName="Spring Boot">
+    <module name="ai" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.ai.AiApp" />
+    <extension name="coverage">
+      <pattern>
+        <option name="PATTERN" value="com.qilin.ai.*" />
+        <option name="ENABLED" value="true" />
+      </pattern>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

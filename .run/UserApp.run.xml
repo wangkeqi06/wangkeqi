@@ -1,0 +1,18 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false"
+                 name="UserApp"
+                 type="SpringBootApplicationConfigurationType"
+                 factoryName="Spring Boot">
+    <module name="user" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.user.UserApp" />
+    <extension name="coverage">
+      <pattern>
+        <option name="PATTERN" value="com.qilin.user.*" />
+        <option name="ENABLED" value="true" />
+      </pattern>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

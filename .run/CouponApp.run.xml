@@ -1,0 +1,18 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false"
+                 name="CouponApp"
+                 type="SpringBootApplicationConfigurationType"
+                 factoryName="Spring Boot">
+    <module name="coupon" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.coupon.CouponApp" />
+    <extension name="coverage">
+      <pattern>
+        <option name="PATTERN" value="com.qilin.coupon.*" />
+        <option name="ENABLED" value="true" />
+      </pattern>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>

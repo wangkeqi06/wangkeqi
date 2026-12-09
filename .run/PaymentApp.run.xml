@@ -1,0 +1,18 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false"
+                 name="PaymentApp"
+                 type="SpringBootApplicationConfigurationType"
+                 factoryName="Spring Boot">
+    <module name="payment" />
+    <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.payment.PaymentApp" />
+    <extension name="coverage">
+      <pattern>
+        <option name="PATTERN" value="com.qilin.payment.*" />
+        <option name="ENABLED" value="true" />
+      </pattern>
+    </extension>
+    <method v="2">
+      <option name="Make" enabled="true" />
+    </method>
+  </configuration>
+</component>
