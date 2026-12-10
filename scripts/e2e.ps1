@@ -184,6 +184,8 @@ Check '新用户建收货地址' {
 $addrId2 = (Api Get '/user/v1/address/list' $H2).data[0].id
 Check '秒杀活动列表' { (Api Get '/seckill/v1/activities' $H2).data.Count -gt 0 }
 Check '秒杀活动详情' { (Api Get '/seckill/v1/activities/1' $H2).data.id -eq 1 }
+$stockBefore = [int](Api Get '/seckill/v1/activities/1' $H2).data.available_stock
+"  秒杀预约前可用库存 $stockBefore"
 $rid = "E2E-SK-" + (Get-Date -Format 'HHmmssfff')
 $res = Api Post '/seckill/v1/activities/1/reserve' $H2 (@{ requestId = $rid; addressId = $addrId2 } | ConvertTo-Json)
 "  预约响应 status=$($res.data.status) remaining=$($res.data.remaining) msg=$($res.data.message)"
@@ -198,7 +200,7 @@ for ($i = 0; $i -lt 12; $i++) {
 Check '异步建单成功（RabbitMQ 消费）' { if (-not $skOrder) { throw '未在 10 秒内建单' } $true }
 "  秒杀订单 $skOrder"
 Check '秒杀订单可查' { (Api Get "/order/v1/detail/$skOrder" $H2).data.orderNo -eq $skOrder }
-Check '秒杀库存已扣减' { [int](Api Get '/seckill/v1/activities/1' $H2).data.availableStock -lt 20 }
+Check '秒杀库存已扣减' { [int](Api Get '/seckill/v1/activities/1' $H2).data.available_stock -lt $stockBefore }
 
 '=== 7. AI 导购（ollama 本地模型）==='
 Check 'AI 会话列表' { $null -ne (Api Get '/ai/v1/conversations' $H).data }
@@ -213,7 +215,7 @@ Check 'AI 对话 SSE 流式返回' {
 }
 
 '=== 8. 后台管理 ==='
-Check '后台用户列表' { (Api Get '/user/v1/admin/users?pageNum=1&pageSize=5' $H).data.records.Count -gt 0 }
+Check '后台用户列表' { (Api Get '/user/v1/admin/users?pageNum=1&pageSize=5' $H).data.Count -gt 0 }
 Check '后台订单分页' { (Api Get '/order/v1/admin/page?page=1&size=5' $H).data.records.Count -gt 0 }
 Check '后台订单统计' { $null -ne (Api Get '/order/v1/admin/stats' $H).data }
 Check '后台优惠券模板' { (Api Get '/coupon/v1/admin/templates?pageNum=1&pageSize=5' $H).data.Count -gt 0 }
