@@ -41,7 +41,7 @@ qilin:
     secret: ${PAY_SECRET}
     channel: ${PAY_CHANNEL:MOCK}
     mock-enabled: ${PAYMENT_MOCK_ENABLED:true}
-    cashier-url: ${PAYMENT_CASHIER_URL:http://${ip}:8080/pay.html}
+    cashier-url: ${PAYMENT_CASHIER_URL:http://${ip}:8080}
     alipay-app-id: ${ALIPAY_APP_ID:}
     alipay-gateway: ${ALIPAY_GATEWAY:https://openapi-sandbox.dl.alipaydev.com/gateway.do}
     alipay-private-key: ${ALIPAY_PRIVATE_KEY:}

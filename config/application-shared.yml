@@ -10,11 +10,21 @@ spring:
   cloud:
     nacos:
       discovery:
-        enabled: ${NACOS_ENABLED:false}
+        enabled: ${NACOS_ENABLED:true}
         server-addr: ${NACOS_ADDR:192.168.160.128:8848}
         username: ${NACOS_USERNAME:}
         password: ${NACOS_PASSWORD:}
         namespace: ${NACOS_NAMESPACE:}
+    openfeign:
+      client:
+        config:
+          # 统一给所有 Feign 调用加超时。默认是连接 10s / 读 60s，
+          # 下游一卡，调用方 Tomcat 线程就会被占满（没有舱壁隔离），
+          # 表现为整条链路一起挂。这里按「服务间内网调用」收紧到 2s / 5s：
+          # 正常调用都是几十毫秒，超时说明真有故障，快速失败比拖死线程好。
+          default:
+            connect-timeout: ${FEIGN_CONNECT_TIMEOUT:2000}
+            read-timeout: ${FEIGN_READ_TIMEOUT:5000}
   servlet:
     multipart:
       max-file-size: 5MB
@@ -41,6 +51,43 @@ qilin:
     access-key: ${MINIO_ACCESS_KEY:}
     secret-key: ${MINIO_SECRET_KEY:}
     bucket: ${MINIO_BUCKET:qilin-shop}
+  sentinel:
+    # 网关路由级限流默认开启，阈值宽松；Sentinel Dashboard 地址留空则不连接控制台。
+    gateway-rules-enabled: ${SENTINEL_GATEWAY_RULES_ENABLED:true}
+    default-qps: ${SENTINEL_DEFAULT_QPS:2000}
+  seata:
+    # 下单失败默认走 Seata AT 全局回滚；Seata Server/Nacos/undo_log 未就绪时可临时置 false，回退本地补偿。
+    global-tx-enabled: ${SEATA_GLOBAL_TX_ENABLED:true}
+
+# Seata AT 客户端配置。默认 enabled=true，初始化数据源代理与全局事务扫描；
+# 需在 Seata Server/Nacos 配好事务组映射。离线单元测试通过测试配置覆盖为 false。
+seata:
+  enabled: ${SEATA_ENABLED:true}
+  application-id: ${spring.application.name}
+  tx-service-group: ${SEATA_TX_GROUP:default_tx_group}
+  service:
+    vgroup-mapping:
+      default_tx_group: ${SEATA_CLUSTER:default}
+    # 本地/虚拟机默认用 file 注册与配置：直接按 grouplist 连 TC（8091）。
+    # 若 TC 已注册到 Nacos 且配置已导入 Nacos，可把 SEATA_REGISTRY_TYPE/SEATA_CONFIG_TYPE 切回 nacos。
+    grouplist:
+      default: ${SEATA_GROUP_LIST:192.168.160.128:8091}
+  registry:
+    type: ${SEATA_REGISTRY_TYPE:file}
+    nacos:
+      server-addr: ${NACOS_ADDR:192.168.160.128:8848}
+      namespace: ${NACOS_NAMESPACE:}
+      group: ${SEATA_NACOS_GROUP:SEATA_GROUP}
+      username: ${NACOS_USERNAME:}
+      password: ${NACOS_PASSWORD:}
+  config:
+    type: ${SEATA_CONFIG_TYPE:file}
+    nacos:
+      server-addr: ${NACOS_ADDR:192.168.160.128:8848}
+      namespace: ${NACOS_NAMESPACE:}
+      group: ${SEATA_CONFIG_GROUP:SEATA_GROUP}
+      username: ${NACOS_USERNAME:}
+      password: ${NACOS_PASSWORD:}
 
 logging:
   level:

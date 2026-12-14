@@ -5,6 +5,7 @@
                  factoryName="Spring Boot">
     <module name="gateway" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.gateway.GatewayApp" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <extension name="coverage">
       <pattern>
         <option name="PATTERN" value="com.qilin.gateway.*" />

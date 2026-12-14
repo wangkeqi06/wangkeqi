@@ -4,7 +4,6 @@ import com.qilin.common.annotation.AdminOnly;
 import com.qilin.common.utils.JsonData;
 import com.qilin.product.dto.ProductCategoryDto;
 import com.qilin.product.service.ProductCategoryService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -21,8 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("api/product/v1/category")
 public class ProductCategoryController {
 
-    @Autowired
-    private ProductCategoryService productCategoryService;
+    private final ProductCategoryService productCategoryService;
+
+    public ProductCategoryController(ProductCategoryService productCategoryService) {
+        this.productCategoryService = productCategoryService;
+    }
 
     /**
      * 分类树

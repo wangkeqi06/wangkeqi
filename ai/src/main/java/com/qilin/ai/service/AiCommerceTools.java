@@ -7,12 +7,14 @@ import com.qilin.ai.feign.ProductQueryFeign;
 import com.qilin.common.utils.JsonData;
 import org.springframework.ai.tool.annotation.Tool;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,6 +23,13 @@ public class AiCommerceTools {
     private static final Pattern NUMBER_PATTERN = Pattern.compile("(\\d+(?:\\.\\d+)?)");
     private static final Pattern AMOUNT_PATTERN =
             Pattern.compile("(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(万|w|k|千)?");
+
+    /** 只表示品类的泛词：作为关键词会召回一堆无关商品，交给分类过滤更准 */
+    private static final Set<String> GENERIC_KEYWORDS =
+            Set.of("手机", "笔记本", "电脑", "耳机", "手表", "平板", "相机");
+
+    private static final int CANDIDATE_SIZE = 6;
+    private static final String CANDIDATE_SORT = "sales_desc";
 
     private final Long userId;
     private final ProductQueryFeign productQuery;
@@ -43,16 +52,8 @@ public class AiCommerceTools {
         try {
             JsonData data = productQuery.list(queryKeyword(keyword), parseId(brandId), parseAmount(minPrice),
                     parseAmount(maxPrice),
-                    1, 6, "sales_desc", inferCategoryId(keyword));
-            Object records = pageRecords(data);
-            if (records instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> map) {
-                        addCard("product", map);
-                    }
-                }
-            }
-            return toJson(records);
+                    1, CANDIDATE_SIZE, CANDIDATE_SORT, inferCategoryId(keyword));
+            return cardsOf(pageRecords(data), "product");
         } catch (Exception e) {
             return "{\"error\":\"商品查询暂不可用\"}";
         }
@@ -81,15 +82,7 @@ public class AiCommerceTools {
     public String getMyOrders(String status) {
         try {
             JsonData data = orderQuery.orders(userId, parseOrderStatus(status), 10);
-            Object records = data == null ? null : data.getData();
-            if (records instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> map) {
-                        addCard("order", map);
-                    }
-                }
-            }
-            return toJson(records);
+            return cardsOf(data == null ? null : data.getData(), "order");
         } catch (Exception e) {
             return "{\"error\":\"订单查询暂不可用\"}";
         }
@@ -127,15 +120,7 @@ public class AiCommerceTools {
     public String getMyCoupons() {
         try {
             JsonData data = couponQuery.mine(userId);
-            Object records = data == null ? null : data.getData();
-            if (records instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> map) {
-                        addCard("coupon", map);
-                    }
-                }
-            }
-            return toJson(records);
+            return cardsOf(data == null ? null : data.getData(), "coupon");
         } catch (Exception e) {
             return "{\"error\":\"优惠券查询暂不可用\"}";
         }
@@ -145,18 +130,25 @@ public class AiCommerceTools {
     public String getCouponCenter() {
         try {
             JsonData data = couponQuery.center();
-            Object records = data == null ? null : data.getData();
-            if (records instanceof List<?> list) {
-                for (Object item : list) {
-                    if (item instanceof Map<?, ?> map) {
-                        addCard("coupon", map);
-                    }
-                }
-            }
-            return toJson(records);
+            return cardsOf(data == null ? null : data.getData(), "coupon");
         } catch (Exception e) {
             return "{\"error\":\"优惠券中心查询暂不可用\"}";
         }
+    }
+
+    /**
+     * 列表型工具的公共出口：记录逐个转成卡片，同时把原始数据序列化给模型。
+     * 原来 4 个 @Tool 方法各写了一遍相同的循环。
+     */
+    private String cardsOf(Object records, String type) {
+        if (records instanceof List<?> list) {
+            for (Object item : list) {
+                if (item instanceof Map<?, ?> map) {
+                    addCard(type, map);
+                }
+            }
+        }
+        return toJson(records);
     }
 
     public List<Map<String, Object>> cards() {
@@ -167,7 +159,7 @@ public class AiCommerceTools {
 
     private Long parseId(String value) {
         Matcher matcher = NUMBER_PATTERN.matcher(value == null ? "" : value.replace(",", ""));
-        return matcher.find() ? Long.valueOf(new java.math.BigDecimal(matcher.group(1)).longValue()) : null;
+        return matcher.find() ? new BigDecimal(matcher.group(1)).longValue() : null;
     }
 
     private Double parseAmount(String value) {
@@ -210,12 +202,24 @@ public class AiCommerceTools {
             return null;
         }
         String value = keyword.toLowerCase(Locale.ROOT);
-        if (value.contains("手机") || value.contains("iphone")) return 3L;
-        if (value.contains("笔记本") || value.contains("电脑")) return 4L;
-        if (value.contains("耳机") || value.contains("音频")) return 5L;
-        if (value.contains("手表") || value.contains("穿戴")) return 6L;
-        if (value.contains("平板") || value.contains("ipad")) return 8L;
-        if (value.contains("相机") || value.contains("摄影")) return 9L;
+        if (value.contains("手机") || value.contains("iphone")) {
+            return 3L;
+        }
+        if (value.contains("笔记本") || value.contains("电脑")) {
+            return 4L;
+        }
+        if (value.contains("耳机") || value.contains("音频")) {
+            return 5L;
+        }
+        if (value.contains("手表") || value.contains("穿戴")) {
+            return 6L;
+        }
+        if (value.contains("平板") || value.contains("ipad")) {
+            return 8L;
+        }
+        if (value.contains("相机") || value.contains("摄影")) {
+            return 9L;
+        }
         return null;
     }
 
@@ -223,13 +227,7 @@ public class AiCommerceTools {
         if (keyword == null) {
             return null;
         }
-        String value = keyword.toLowerCase(Locale.ROOT).trim();
-        if (value.equals("手机") || value.equals("笔记本") || value.equals("电脑")
-                || value.equals("耳机") || value.equals("手表") || value.equals("平板")
-                || value.equals("相机")) {
-            return null;
-        }
-        return keyword;
+        return GENERIC_KEYWORDS.contains(keyword.toLowerCase(Locale.ROOT).trim()) ? null : keyword;
     }
 
     private Object pageRecords(JsonData data) {
@@ -256,7 +254,9 @@ public class AiCommerceTools {
         card.put("type", type);
         for (Map.Entry<?, ?> entry : source.entrySet()) {
             String key = String.valueOf(entry.getKey());
-            if (!key.toLowerCase().contains("phone") && !key.toLowerCase().contains("address")) {
+            String lower = key.toLowerCase(Locale.ROOT);
+            // 手机号、地址属于隐私字段，不进卡片
+            if (!lower.contains("phone") && !lower.contains("address")) {
                 card.put(key, entry.getValue());
             }
         }

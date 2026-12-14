@@ -25,8 +25,8 @@ public class PaymentProperties {
     private String channel = "MOCK";
     private boolean mockEnabled = true;
 
-    /** 收银台页面地址（前端页面，由网关托管） */
-    private String cashierUrl = "http://192.168.160.128:8080/pay.html";
+    /** 收银台前缀地址（前端 SPA，由网关托管；实际链接是 {cashierUrl}/payment/{orderNo}） */
+    private String cashierUrl = "http://192.168.160.128:8080";
 
     /** 回调失败后最多重试几次 */
     private int notifyMaxRetry = 5;

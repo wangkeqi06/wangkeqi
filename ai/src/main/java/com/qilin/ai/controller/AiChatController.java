@@ -26,11 +26,11 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import reactor.core.Disposable;
 
-import java.util.Map;
-import java.util.List;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -45,6 +45,16 @@ public class AiChatController {
 
     private static final Pattern BUDGET_PATTERN =
             Pattern.compile("(\\d+(?:,\\d{3})*(?:\\.\\d+)?)\\s*(万|w|k|千)?");
+
+    /** 兜底推荐与"真实商品候选"统一召回 6 条，卡片最多展示 3 条 */
+    private static final int CANDIDATE_SIZE = 6;
+    private static final int MAX_CARDS = 3;
+    private static final String CANDIDATE_SORT = "sales_desc";
+
+    /** 审计状态 */
+    private static final String STATUS_SUCCESS = "SUCCESS";
+    private static final String STATUS_ERROR = "ERROR";
+    private static final String STATUS_STOPPED = "STOPPED";
 
     private static final String SYSTEM_PROMPT = """
             你是麒麟商城的只读购物助手。只能根据工具返回的真实商城数据回答。
@@ -113,16 +123,25 @@ public class AiChatController {
     @PostMapping(value = "/chat", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chat(@RequestBody ChatRequest request) {
         Long userId = userId();
-        validateChat(request);
-        rateLimiter.acquire(userId);
-        Long conversationId = request.getConversationId();
-        if (conversationId == null) {
-            conversationId = conversations.create(userId, request.getMessage());
-        } else {
-            conversations.requireOwned(conversationId, userId);
+        Long conversationId;
+        String history;
+        try {
+            validateChat(request);
+            rateLimiter.acquire(userId);
+            conversationId = request.getConversationId();
+            if (conversationId == null) {
+                conversationId = conversations.create(userId, request.getMessage());
+            } else {
+                conversations.requireOwned(conversationId, userId);
+            }
+            history = conversations.history(conversationId, 20);
+            conversations.addMessage(conversationId, "USER", request.getMessage());
+        } catch (BizException e) {
+            // 预检失败（参数非法 / 触发限流 / 会话不属于自己）也要用 SSE 错误事件返回。
+            // 原来直接抛异常会被全局兜底成 HTTP 200 + JSON，前端 response.ok 为真却解析不出
+            // event 行，表现就是"气泡一直停在思考中"，用户完全看不到 429/404 的原因。
+            return errorStream(e.getCode(), e.getMessage());
         }
-        String history = conversations.history(conversationId, 20);
-        conversations.addMessage(conversationId, "USER", request.getMessage());
         Long finalConversationId = conversationId;
 
         SseEmitter emitter = new SseEmitter(properties.getTimeoutSeconds() * 1000L);
@@ -131,19 +150,12 @@ public class AiChatController {
         String streamId = UUID.randomUUID().toString();
         streams.put(streamId, handle);
 
-        emitter.onCompletion(() -> {
-            handle.dispose();
-            streams.remove(streamId);
-        });
+        emitter.onCompletion(() -> releaseStream(streamId, handle));
         emitter.onTimeout(() -> {
-            handle.dispose();
-            streams.remove(streamId);
+            releaseStream(streamId, handle);
             emitter.complete();
         });
-        emitter.onError(error -> {
-            handle.dispose();
-            streams.remove(streamId);
-        });
+        emitter.onError(error -> releaseStream(streamId, handle));
 
         executor.submit(() -> streamAnswer(emitter, handle, streamId, userId, finalConversationId,
                 history, request));
@@ -184,10 +196,7 @@ public class AiChatController {
                 send(emitter, "cards", Map.of("items", shopping.cards()));
                 send(emitter, "done", Map.of("finished", true));
                 conversations.addMessage(conversationId, "ASSISTANT", shopping.answer());
-                conversations.audit(userId, conversationId, properties.getChatModel(),
-                        System.currentTimeMillis() - started, "SUCCESS");
-                emitter.complete();
-                streams.remove(streamId);
+                finish(emitter, streamId, userId, conversationId, started, STATUS_SUCCESS);
                 return;
             }
             String prompt = buildPromptWithProducts(history, request);
@@ -206,41 +215,35 @@ public class AiChatController {
                     }, error -> {
                         handle.dispose();
                         fail(emitter, conversationId, answer, error);
-                        conversations.audit(userId, conversationId, properties.getChatModel(),
-                                System.currentTimeMillis() - started, "ERROR");
-                        streams.remove(streamId);
+                        finish(emitter, streamId, userId, conversationId, started, STATUS_ERROR);
                     }, () -> {
                         if (handle.cancelled.get()) {
-                            conversations.audit(userId, conversationId, properties.getChatModel(),
-                                    System.currentTimeMillis() - started, "STOPPED");
-                        } else {
-                            String text = answer.toString();
-                            if (text.isBlank()) {
-                                send(emitter, "error", Map.of("message",
-                                        "AI 没有生成有效回复，请换一种说法，或明确预算和商品类型后重试。"));
-                                conversations.audit(userId, conversationId, properties.getChatModel(),
-                                        System.currentTimeMillis() - started, "ERROR");
-                            } else {
-                                conversations.addMessage(conversationId, "ASSISTANT", text);
-                                send(emitter, "cards", Map.of("items", tools.cards()));
-                                send(emitter, "done", Map.of("finished", true));
-                                conversations.audit(userId, conversationId, properties.getChatModel(),
-                                        System.currentTimeMillis() - started, "SUCCESS");
-                            }
+                            finish(emitter, streamId, userId, conversationId, started, STATUS_STOPPED);
+                            return;
                         }
-                        emitter.complete();
-                        streams.remove(streamId);
+                        String text = answer.toString();
+                        if (text.isBlank()) {
+                            send(emitter, "error", Map.of("message",
+                                    "AI 没有生成有效回复，请换一种说法，或明确预算和商品类型后重试。"));
+                            finish(emitter, streamId, userId, conversationId, started, STATUS_ERROR);
+                            return;
+                        }
+                        conversations.addMessage(conversationId, "ASSISTANT", text);
+                        send(emitter, "cards", Map.of("items", tools.cards()));
+                        send(emitter, "done", Map.of("finished", true));
+                        finish(emitter, streamId, userId, conversationId, started, STATUS_SUCCESS);
                     });
             handle.disposable = subscription;
         } catch (Exception e) {
             fail(emitter, conversationId, answer, e);
-            conversations.audit(userId, conversationId, properties.getChatModel(),
-                    System.currentTimeMillis() - started, "ERROR");
-            streams.remove(streamId);
+            finish(emitter, streamId, userId, conversationId, started, STATUS_ERROR);
         }
     }
 
-    @SuppressWarnings("unchecked")
+    /**
+     * 预算/品类命中的短路回复：直接用真实商品数据拼一段推荐，不调用大模型。
+     * 未命中（既无品类也无预算）返回 null，交给模型处理。
+     */
     private ShoppingFallback shoppingFallback(String message) {
         Long categoryId = inferCategoryId(message);
         Double maxPrice = inferBudget(message);
@@ -248,43 +251,60 @@ public class AiChatController {
         if (categoryId == null && !budgetOnly) {
             return null;
         }
+        List<?> records;
         try {
-            JsonData data = productQuery.list(inferProductKeyword(message), null, null, maxPrice,
-                    1, 6, "sales_desc", categoryId);
-            if (data == null || data.getCode() != 200 || data.getData() == null) {
-                return new ShoppingFallback("商品服务暂时不可用，请稍后重试。", List.of());
-            }
-            Map<String, Object> page = JSON.parseObject(
-                    JSON.toJSONString(data.getData()), Map.class);
-            Object rawRecords = page.get("records");
-            if (!(rawRecords instanceof List<?> records) || records.isEmpty()) {
-                return new ShoppingFallback("暂时没有符合当前预算和商品类型的在售商品。", List.of());
-            }
-            List<Map<String, Object>> cards = new ArrayList<>();
-            StringBuilder reply = new StringBuilder("根据当前真实商品数据，为你推荐：\n");
-            int index = 1;
-            for (Object item : records) {
-                if (!(item instanceof Map<?, ?> source) || index > 3) {
-                    continue;
-                }
-                Map<String, Object> card = new LinkedHashMap<>((Map<String, Object>) source);
-                card.put("type", "product");
-                cards.add(card);
-                reply.append(index++).append(". ")
-                        .append(card.getOrDefault("name", "商品"))
-                        .append("，价格 ¥").append(card.getOrDefault("price", "--"))
-                        .append("，库存 ").append(card.getOrDefault("stock", 0));
-                Object subtitle = card.get("subtitle");
-                if (subtitle != null && !String.valueOf(subtitle).isBlank()) {
-                    reply.append("。").append(subtitle);
-                }
-                reply.append("\n");
-            }
-            reply.append("以上均为当前上架商品，价格和库存以页面实时数据为准。");
-            return new ShoppingFallback(reply.toString(), cards);
+            records = productRecords(message);
         } catch (Exception e) {
             return new ShoppingFallback("商品查询暂时失败，请稍后重试。", List.of());
         }
+        if (records == null) {
+            return new ShoppingFallback("商品服务暂时不可用，请稍后重试。", List.of());
+        }
+        if (records.isEmpty()) {
+            return new ShoppingFallback("暂时没有符合当前预算和商品类型的在售商品。", List.of());
+        }
+        List<Map<String, Object>> cards = new ArrayList<>();
+        StringBuilder reply = new StringBuilder("根据当前真实商品数据，为你推荐：\n");
+        int index = 1;
+        for (Object item : records) {
+            if (index > MAX_CARDS) {
+                break;
+            }
+            if (!(item instanceof Map<?, ?> source)) {
+                continue;
+            }
+            @SuppressWarnings("unchecked")
+            Map<String, Object> card = new LinkedHashMap<>((Map<String, Object>) source);
+            card.put("type", "product");
+            cards.add(card);
+            reply.append(index++).append(". ")
+                    .append(card.getOrDefault("name", "商品"))
+                    .append("，价格 ¥").append(card.getOrDefault("price", "--"))
+                    .append("，库存 ").append(card.getOrDefault("stock", 0));
+            Object subtitle = card.get("subtitle");
+            if (subtitle != null && !String.valueOf(subtitle).isBlank()) {
+                reply.append("。").append(subtitle);
+            }
+            reply.append("\n");
+        }
+        reply.append("以上均为当前上架商品，价格和库存以页面实时数据为准。");
+        return new ShoppingFallback(reply.toString(), cards);
+    }
+
+    /**
+     * 按消息里的关键词/预算/品类召回商品。
+     *
+     * @return 商品记录列表；{@code null} 表示商品服务不可用（与"查到 0 条"区分开）
+     */
+    private List<?> productRecords(String message) {
+        JsonData data = productQuery.list(inferProductKeyword(message), null, null, inferBudget(message),
+                1, CANDIDATE_SIZE, CANDIDATE_SORT, inferCategoryId(message));
+        if (data == null || data.getCode() != 200 || data.getData() == null) {
+            return null;
+        }
+        Map<String, Object> page = JSON.parseObject(JSON.toJSONString(data.getData()), Map.class);
+        Object records = page.get("records");
+        return records instanceof List<?> list ? list : List.of();
     }
 
     private String buildPrompt(String history, ChatRequest request) {
@@ -304,21 +324,15 @@ public class AiChatController {
     }
 
     private String productContext(String message) {
-        String keyword = inferProductKeyword(message);
-        Double maxPrice = inferBudget(message);
         try {
-            JsonData data = productQuery.list(keyword, null, null, maxPrice,
-                    1, 6, "sales_desc", inferCategoryId(message));
-            if (data == null || data.getCode() != 200 || data.getData() == null) {
+            List<?> records = productRecords(message);
+            if (records == null) {
                 return "真实商品候选：暂无数据。\n";
             }
-            Map<String, Object> page = JSON.parseObject(
-                    JSON.toJSONString(data.getData()), Map.class);
-            Object records = page.get("records");
-            if (!(records instanceof List<?> list) || list.isEmpty()) {
+            if (records.isEmpty()) {
                 return "真实商品候选：暂无匹配商品。\n";
             }
-            return "真实商品候选（必须优先使用）：\n" + JSON.toJSONString(list) + "\n";
+            return "真实商品候选（必须优先使用）：\n" + JSON.toJSONString(records) + "\n";
         } catch (Exception e) {
             return "真实商品候选：商品服务暂时不可用。\n";
         }
@@ -326,19 +340,35 @@ public class AiChatController {
 
     private String inferProductKeyword(String message) {
         String text = message.toLowerCase(Locale.ROOT);
-        if (text.contains("iphone")) return "iPhone";
-        if (text.contains("ipad")) return "iPad";
+        if (text.contains("iphone")) {
+            return "iPhone";
+        }
+        if (text.contains("ipad")) {
+            return "iPad";
+        }
         return null;
     }
 
     private Long inferCategoryId(String message) {
         String text = message.toLowerCase(Locale.ROOT);
-        if (text.contains("手机") || text.contains("iphone")) return 3L;
-        if (text.contains("笔记本") || text.contains("电脑")) return 4L;
-        if (text.contains("耳机") || text.contains("音频")) return 5L;
-        if (text.contains("手表") || text.contains("穿戴")) return 6L;
-        if (text.contains("平板") || text.contains("ipad")) return 8L;
-        if (text.contains("相机") || text.contains("摄影")) return 9L;
+        if (text.contains("手机") || text.contains("iphone")) {
+            return 3L;
+        }
+        if (text.contains("笔记本") || text.contains("电脑")) {
+            return 4L;
+        }
+        if (text.contains("耳机") || text.contains("音频")) {
+            return 5L;
+        }
+        if (text.contains("手表") || text.contains("穿戴")) {
+            return 6L;
+        }
+        if (text.contains("平板") || text.contains("ipad")) {
+            return 8L;
+        }
+        if (text.contains("相机") || text.contains("摄影")) {
+            return 9L;
+        }
         return null;
     }
 
@@ -365,6 +395,38 @@ public class AiChatController {
                 "AI 服务暂不可用，请确认 Windows Ollama 与模型配置",
                 "detail", error.getMessage() == null ? "" : error.getMessage()));
         emitter.complete();
+    }
+
+    /** 统一收尾：写审计 + 结束 emitter + 摘掉流句柄（原来 5 个分支各写一遍） */
+    private void finish(SseEmitter emitter, String streamId, Long userId, Long conversationId,
+                        long started, String status) {
+        conversations.audit(userId, conversationId, properties.getChatModel(),
+                System.currentTimeMillis() - started, status);
+        emitter.complete();
+        streams.remove(streamId);
+    }
+
+    private void releaseStream(String streamId, StreamHandle handle) {
+        handle.dispose();
+        streams.remove(streamId);
+    }
+
+    /**
+     * 只发一条 error 事件就结束的 SSE 流，用于预检失败。
+     * 前端按 event:error 统一展示，不会再把错误当成正常流静默吞掉。
+     */
+    private SseEmitter errorStream(int code, String message) {
+        SseEmitter emitter = new SseEmitter(5_000L);
+        try {
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("message", message == null ? "AI 请求失败" : message);
+            payload.put("code", code);
+            emitter.send(SseEmitter.event().name("error").data(JSON.toJSONString(payload)));
+            emitter.complete();
+        } catch (Exception e) {
+            emitter.completeWithError(e);
+        }
+        return emitter;
     }
 
     private void send(SseEmitter emitter, String event, Object data) {

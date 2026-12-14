@@ -15,29 +15,25 @@ import reactor.core.publisher.Mono;
 @Order(-200)
 public class SecurityHeadersFilter implements WebFilter {
 
-    private static final String CONTENT_SECURITY_POLICY =
-            "default-src 'self'; "
-            + "script-src 'self' 'unsafe-inline'; "
-            + "style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: http: https:; "
-            + "font-src 'self' data:; "
-            + "connect-src 'self'; "
-            + "object-src 'none'; "
-            + "base-uri 'self'; "
-            + "form-action 'self'; "
-            + "frame-ancestors 'none'";
+    /** 通用页面的 CSP；支付宝收银台需要放开 form-action 提交到支付宝网关 */
+    private static final String CONTENT_SECURITY_POLICY = contentSecurityPolicy("'self'");
+    private static final String ALIPAY_FORM_SECURITY_POLICY = contentSecurityPolicy("'self' https:");
 
-    private static final String ALIPAY_FORM_SECURITY_POLICY =
-            "default-src 'self'; "
-            + "script-src 'self' 'unsafe-inline'; "
-            + "style-src 'self' 'unsafe-inline'; "
-            + "img-src 'self' data: http: https:; "
-            + "font-src 'self' data:; "
-            + "connect-src 'self'; "
-            + "object-src 'none'; "
-            + "base-uri 'self'; "
-            + "form-action 'self' https:; "
-            + "frame-ancestors 'none'";
+    /**
+     * 拼装 CSP，两种页面只有 form-action 不同。
+     */
+    private static String contentSecurityPolicy(String formAction) {
+        return "default-src 'self'; "
+                + "script-src 'self' 'unsafe-inline'; "
+                + "style-src 'self' 'unsafe-inline'; "
+                + "img-src 'self' data: http: https:; "
+                + "font-src 'self' data:; "
+                + "connect-src 'self'; "
+                + "object-src 'none'; "
+                + "base-uri 'self'; "
+                + "form-action " + formAction + "; "
+                + "frame-ancestors 'none'";
+    }
 
     @Override
     public Mono<Void> filter(ServerWebExchange exchange, WebFilterChain chain) {

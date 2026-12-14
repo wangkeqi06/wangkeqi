@@ -30,6 +30,11 @@ if (!process.env.SHOP_ADMIN_PASSWORD) {
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
+  // 这些用例打的是同一套真实服务 + 同一个数据库，并行跑会互相踩：
+  // 例如 admin-console 会创建再删除商品，account-security 恰好点到了那个商品就会 404。
+  // 串行执行是这类"共享环境集成测试"的合理选择。
+  fullyParallel: false,
+  workers: 1,
   use: {
     baseURL: process.env.SHOP_FRONTEND_URL || 'http://127.0.0.1:5173',
     actionTimeout: 10_000,

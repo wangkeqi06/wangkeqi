@@ -40,36 +40,41 @@ public class LoginInterceptor implements HandlerInterceptor {
         }
 
         String token = request.getHeader(TOKEN_HEADER);
+        if (token == null || token.isEmpty()) {
+            CommonUtil.sendJsonMessage(response, JsonData.error(BizCodeEnum.NOT_LOGIN));
+            return false;
+        }
 
-        if (token != null && !token.isEmpty()) {
-            // 先查黑名单：登出过的 token 即使签名正确也不认
-            if (TokenStore.isBlacklisted(token)) {
+        // 同一请求里可能还有 AdminInterceptor 也要用 claims，解析一次就缓存起来。
+        // 原来这里会有两次验签（黑名单检查内部解析一次 + 这里再解析一次）。
+        Claims claims = JwtRequestContext.get(request);
+        if (claims == null) {
+            claims = JWTUtil.checkJWT(token);
+            if (claims == null) {
+                CommonUtil.sendJsonMessage(response, JsonData.error(BizCodeEnum.NOT_LOGIN));
+                return false;
+            }
+            if (TokenStore.isBlacklisted(token, claims)) {
                 CommonUtil.sendJsonMessage(response, JsonData.error(BizCodeEnum.TOKEN_INVALID));
                 return false;
             }
-
-            Claims claims = JWTUtil.checkJWT(token);
-            if (claims != null) {
-                // token 有效：把 payload 里的字段还原成 LoginUser
-                LoginUser loginUser = new LoginUser();
-                loginUser.setId(claims.get("id", Long.class));
-                loginUser.setName(claims.get("name", String.class));
-                // JWTUtil 里写入的 key 是 head_img，这里要和写入端保持一致
-                loginUser.setHeadImg(claims.get("head_img", String.class));
-                loginUser.setMail(claims.get("mail", String.class));
-                Integer role = claims.get("role", Integer.class);
-                loginUser.setRole(role == null ? 0 : role);
-
-                // 放进 ThreadLocal：Controller/Service 里用 LoginUserHolder.get() 就能拿到，
-                // 不用每个方法都传一个 userId 参数
-                LoginUserHolder.set(loginUser);
-                return true;
-            }
+            JwtRequestContext.set(request, claims);
         }
 
-        // 没带 token / token 无效 / 已过期，统一返回"未登录"
-        CommonUtil.sendJsonMessage(response, JsonData.error(BizCodeEnum.NOT_LOGIN));
-        return false;
+        // token 有效：把 payload 里的字段还原成 LoginUser
+        LoginUser loginUser = new LoginUser();
+        loginUser.setId(claims.get("id", Long.class));
+        loginUser.setName(claims.get("name", String.class));
+        // JWTUtil 里写入的 key 是 head_img，这里要和写入端保持一致
+        loginUser.setHeadImg(claims.get("head_img", String.class));
+        loginUser.setMail(claims.get("mail", String.class));
+        Integer role = claims.get("role", Integer.class);
+        loginUser.setRole(role == null ? 0 : role);
+
+        // 放进 ThreadLocal：Controller/Service 里用 LoginUserHolder.get() 就能拿到，
+        // 不用每个方法都传一个 userId 参数
+        LoginUserHolder.set(loginUser);
+        return true;
     }
 
     @Override

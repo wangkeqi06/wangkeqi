@@ -1,7 +1,5 @@
 package com.qilin.common.config;
 
-import com.alibaba.fastjson2.JSONReader;
-import com.alibaba.fastjson2.JSONWriter;
 import org.springframework.cache.annotation.EnableCaching;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -26,15 +24,9 @@ public class CacheConfig {
 
     @Bean
     public RedisCacheManager cacheManager(RedisConnectionFactory connectionFactory) {
+        // 写：把类名一起写进 JSON（@type 字段）；读：允许按 @type 还原成原来的类
         FastJson2JsonRedisSerializer<Object> fastJsonSerializer =
-                new FastJson2JsonRedisSerializer<>(Object.class);
-
-        // 写：把类名一起写进 JSON（@type 字段）
-        fastJsonSerializer.setJsonWriterFeatures(JSONWriter.Feature.WriteClassName);
-        // 读：允许按 @type 还原成原来的类
-        // 这两行必须成对出现！只写不读的话，取出来的是 JSONObject，
-        // 业务代码一强转就 ClassCastException（商品详情缓存踩过这个坑）。
-        fastJsonSerializer.setJsonReaderFeatures(JSONReader.Feature.SupportAutoType);
+                FastJson2JsonRedisSerializer.withTypeInfo(Object.class);
 
         RedisCacheConfiguration config = RedisCacheConfiguration.defaultCacheConfig()
                 // 默认 1 小时过期，防止脏数据永远留在缓存里

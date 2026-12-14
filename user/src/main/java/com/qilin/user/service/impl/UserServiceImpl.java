@@ -14,8 +14,8 @@ import com.qilin.common.vo.LoginUser;
 import com.qilin.common.exception.BizException;
 import com.qilin.user.config.MailProperties;
 import com.qilin.user.dao.UserDao;
-import com.qilin.user.dto.AdminStatusRequest;
 import com.qilin.user.dto.AdminRoleRequest;
+import com.qilin.user.dto.AdminStatusRequest;
 import com.qilin.user.dto.BindEmailRequest;
 import com.qilin.user.dto.PasswordChangeRequest;
 import com.qilin.user.dto.PasswordResetRequest;
@@ -43,7 +43,10 @@ import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
-import static com.qilin.common.constants.BizCodeEnum.*;
+import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_LOCKED;
+import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_PWD_ERROR;
+import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_REPEAT;
+import static com.qilin.common.constants.BizCodeEnum.MAIL_ERROR;
 
 /**
  * (User)表服务实现类
@@ -58,6 +61,8 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
     private static final long LOGIN_FAIL_WINDOW_MINUTES = 10;
     private static final String LOGIN_FAIL_KEY = "login:fail:";
     private static final String LOGIN_LOCK_KEY = "login:lock:";
+    private static final int ROLE_ADMIN = 1;
+    private static final int STATUS_ENABLED = 1;
 
     @Autowired
     private RedisTemplate<String, Object> redisTemplate;
@@ -80,9 +85,6 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
     @Autowired
     private MailProperties mailProperties;
 
-    /**
-     * 邮箱格式正则
-     */
     /**
      * 注册
      *
@@ -108,22 +110,17 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         userDto.setMail(userDto.getMail().trim().toLowerCase(Locale.ROOT));
 
         // ===== 2. 查重：同一个邮箱只能注册一次 =====
-        LambdaQueryWrapper<User> mailWrapper = Wrappers.lambdaQuery(User.class);
-        mailWrapper.eq(User::getMail, userDto.getMail());
-        if (userDao.selectCount(mailWrapper) > 0) {
+        if (userDao.selectCount(Wrappers.lambdaQuery(User.class).eq(User::getMail, userDto.getMail())) > 0) {
             return JsonData.error(ACCOUNT_REPEAT);
         }
 
-        // ===== 3. 密码哈希 =====
-        String encryptedPwd = passwordHasher.encode(userDto.getPwd());
-
-        // ===== 4. 组装实体并入库 =====
+        // ===== 3. 组装实体并入库（密码哈希） =====
         User user = new User();
         user.setMail(userDto.getMail());
         user.setName(StrUtil.isBlank(userDto.getName())
                 ? StrUtil.subBefore(userDto.getMail(), "@", false)   // 没填昵称就用邮箱前缀
                 : userDto.getName());
-        user.setPwd(encryptedPwd);
+        user.setPwd(passwordHasher.encode(userDto.getPwd()));
         user.setSecret(null);
         user.setHeadImg(userDto.getHeadImg());
         user.setSlogan(userDto.getSlogan());
@@ -148,7 +145,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
     /**
      * 登录
      *
-     * 流程：查锁定 -> 用邮箱查用户 -> 用同样的盐算密码 -> 比对 -> 签发 token
+     * 流程：查锁定 -> 用邮箱查用户 -> 比对密码 -> 签发 token
      *
      * 防爆破：同一个邮箱连续输错 5 次，锁 10 分钟。
      * 为什么按邮箱锁而不是按 IP 锁？因为攻击者可以换 IP，
@@ -160,17 +157,19 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             return JsonData.error(400, "账号或者密码不能为空");
         }
 
-        String mail = loginUser.getMail();
+        // 归一化：库里 mail 是 utf8mb4_0900_ai_ci（不区分大小写），但 Redis 的失败计数
+        // 与锁定 key 是区分大小写的。不归一化的话，攻击者换个大小写就能拿到另一份 5 次
+        // 尝试额度，锁定形同虚设；用户自己换大小写也能绕过锁定继续登录。
+        String mail = loginUser.getMail().trim().toLowerCase(Locale.ROOT);
         // 0. 先看这个邮箱是不是已经被锁了
         if (Boolean.TRUE.equals(redisTemplate.hasKey(LOGIN_LOCK_KEY + mail))) {
             return JsonData.error(ACCOUNT_LOCKED);
         }
 
-        LambdaQueryWrapper<User> wrapper = Wrappers.lambdaQuery(User.class);
-        wrapper.eq(User::getMail, mail);
-        User user = userDao.selectOne(wrapper);
+        // 登录按归一化后的邮箱匹配，与注册写入保持一致的规范化
+        User user = userDao.selectOne(Wrappers.lambdaQuery(User.class).eq(User::getMail, mail));
 
-        // 用户不存在和密码错误返回同一个提示，避免别人用这个接口探测"哪些邮箱注册过"
+        // 用户不存在和密码错误返回同一个提示，避免别人用这个接口探测“哪些邮箱注册过”
         if (user == null) {
             recordLoginFail(mail);
             return JsonData.error(ACCOUNT_PWD_ERROR);
@@ -179,45 +178,55 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             recordLoginAudit(user.getId(), mail, false, "账号已注销");
             return JsonData.error(400, "账号已注销");
         }
-
         if (!passwordHasher.matches(loginUser.getPwd(), user.getPwd(), user.getSecret())) {
             JsonData fail = recordLoginFail(mail);
             return fail != null ? fail : JsonData.error(ACCOUNT_PWD_ERROR);
         }
 
-        // 旧账号首次成功登录后自动升级为 BCrypt，用户无感知。
-        if (passwordHasher.needsUpgrade(user.getPwd())
-                && passwordHasher.isBcryptInputSupported(loginUser.getPwd())) {
-            String upgraded = passwordHasher.encode(loginUser.getPwd());
-            update(new LambdaUpdateWrapper<User>()
-                    .eq(User::getId, user.getId())
-                    .set(User::getPwd, upgraded)
-                    .set(User::getSecret, null));
-            user.setPwd(upgraded);
-            user.setSecret(null);
-        }
+        upgradePasswordIfNeeded(user, loginUser.getPwd());
 
         // 登录成功：清掉失败计数
         redisTemplate.delete(LOGIN_FAIL_KEY + mail);
 
-        // 签发 token 用的是"数据库里查出来的用户"，不能用前端传进来的对象，
-        // 否则 token 里的 name/headImg/role 都是空的
+        String token = JWTUtil.geneJsonWebToken(toLoginUser(user));
+        recordLoginAudit(user.getId(), mail, true, "登录成功");
+        return JsonData.ok(token);
+    }
+
+    /**
+     * 旧账号首次成功登录后自动升级为 BCrypt，用户无感知。
+     */
+    private void upgradePasswordIfNeeded(User user, String rawPassword) {
+        if (!passwordHasher.needsUpgrade(user.getPwd()) || !passwordHasher.isBcryptInputSupported(rawPassword)) {
+            return;
+        }
+        String upgraded = passwordHasher.encode(rawPassword);
+        update(new LambdaUpdateWrapper<User>()
+                .eq(User::getId, user.getId())
+                .set(User::getPwd, upgraded)
+                .set(User::getSecret, null));
+        user.setPwd(upgraded);
+        user.setSecret(null);
+    }
+
+    /**
+     * 签发 token 用的是“数据库里查出来的用户”，不能用前端传进来的对象，
+     * 否则 token 里的 name/headImg/role 都是空的。
+     */
+    private LoginUser toLoginUser(User user) {
         LoginUser tokenUser = new LoginUser();
         tokenUser.setId(user.getId());
         tokenUser.setMail(user.getMail());
         tokenUser.setName(user.getName());
         tokenUser.setHeadImg(user.getHeadImg());
         tokenUser.setRole(user.getRole() == null ? 0 : user.getRole());
-
-        String token = JWTUtil.geneJsonWebToken(tokenUser);
-        recordLoginAudit(user.getId(), mail, true, "登录成功");
-        return JsonData.ok(token);
+        return tokenUser;
     }
 
     /**
      * 记一次登录失败；达到阈值就锁定
      *
-     * @return 达到阈值时返回"被锁定"的错误；否则 null（调用方返回"密码错误"）
+     * @return 达到阈值时返回“被锁定”的错误；否则 null（调用方返回“密码错误”）
      */
     private JsonData recordLoginFail(String mail) {
         String failKey = LOGIN_FAIL_KEY + mail;
@@ -246,12 +255,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             return null;
         }
         User user = getById(loginUser.getId());
-        if (user == null) {
-            return null;
-        }
-        UserVo userVo = new UserVo();
-        BeanUtils.copyProperties(user, userVo);
-        return userVo;
+        return user == null ? null : toVo(user);
     }
 
     private void recordLoginAudit(Long userId, String mail, boolean success, String message) {
@@ -267,7 +271,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
     /**
      * 退出登录
      *
-     * JWT 无状态，服务端没法"删掉"一个 token，只能把它记进黑名单，
+     * JWT 无状态，服务端没法“删掉”一个 token，只能把它记进黑名单，
      * 让拦截器在过期前也拒绝它。
      */
     @Override
@@ -275,8 +279,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (StrUtil.isBlank(token)) {
             return JsonData.ok();
         }
-        long remain = JWTUtil.remainSeconds(token);
-        TokenStore.blacklist(token, remain);
+        TokenStore.blacklist(token, JWTUtil.remainSeconds(token));
         return JsonData.ok("已退出登录");
     }
 
@@ -310,11 +313,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             throw new BizException(400, "修改密码参数不完整");
         }
         assertPassword(request.getNewPassword());
-        Long userId = currentUserId();
-        User user = getById(userId);
-        if (user == null) {
-            throw new BizException(404, "用户不存在");
-        }
+        User user = currentUser();
         if (!passwordHasher.matches(request.getOldPassword(), user.getPwd(), user.getSecret())) {
             throw new BizException(400, "原密码不正确");
         }
@@ -331,11 +330,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (request == null) {
             throw new BizException(400, "资料不能为空");
         }
-        Long userId = currentUserId();
-        User user = getById(userId);
-        if (user == null) {
-            throw new BizException(404, "用户不存在");
-        }
+        User user = currentUser();
         if (request.getName() != null) {
             String name = request.getName().trim();
             if (name.length() < 2 || name.length() > 32) {
@@ -357,7 +352,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         }
         user.setUpdateTime(new Date());
         updateById(user);
-        auditProfile(userId, userId, "UPDATE_PROFILE", "用户修改个人资料");
+        auditProfile(user.getId(), user.getId(), "UPDATE_PROFILE", "用户修改个人资料");
         return JsonData.ok(toVo(user));
     }
 
@@ -384,11 +379,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
                 || StrUtil.isBlank(request.getPassword())) {
             throw new BizException(400, "绑定邮箱参数不完整");
         }
-        Long userId = currentUserId();
-        User user = getById(userId);
-        if (user == null) {
-            throw new BizException(404, "用户不存在");
-        }
+        User user = currentUser();
         if (!passwordHasher.matches(request.getPassword(), user.getPwd(), user.getSecret())) {
             throw new BizException(400, "登录密码不正确");
         }
@@ -396,16 +387,15 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (newMail.equalsIgnoreCase(user.getMail())) {
             throw new BizException(400, "新邮箱与当前邮箱相同");
         }
-        User existing = findByMail(newMail);
-        if (existing != null) {
+        if (findByMail(newMail) != null) {
             throw new BizException(ACCOUNT_REPEAT);
         }
         verificationCodeService.verifyAndConsume(newMail, "BIND_EMAIL", request.getCode());
         user.setMail(newMail);
         user.setUpdateTime(new Date());
         updateById(user);
-        TokenStore.revokeUserTokens(userId);
-        auditProfile(userId, userId, "BIND_EMAIL", "更换登录邮箱并要求重新登录");
+        TokenStore.revokeUserTokens(user.getId());
+        auditProfile(user.getId(), user.getId(), "BIND_EMAIL", "更换登录邮箱并要求重新登录");
         return JsonData.ok("邮箱已更新，请重新登录");
     }
 
@@ -437,9 +427,7 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (target == null) {
             throw new BizException(404, "用户不存在");
         }
-        Long adminCount = userDao.selectCount(Wrappers.lambdaQuery(User.class)
-                .eq(User::getRole, 1).eq(User::getStatus, 1));
-        if (target.getRole() != null && target.getRole() == 1 && adminCount <= 1 && request.getStatus() == 0) {
+        if (isActiveAdmin(target) && request.getStatus() == 0 && countActiveAdmins() <= 1) {
             throw new BizException(400, "不能禁用最后一个可用管理员");
         }
         target.setStatus(request.getStatus());
@@ -463,12 +451,8 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         if (target == null) {
             throw new BizException(404, "用户不存在");
         }
-        if (target.getRole() != null && target.getRole() == 1 && request.getRole() != 1) {
-            Long adminCount = userDao.selectCount(Wrappers.lambdaQuery(User.class)
-                    .eq(User::getRole, 1).eq(User::getStatus, 1));
-            if (adminCount <= 1) {
-                throw new BizException(400, "不能降级最后一个可用管理员");
-            }
+        if (isActiveAdmin(target) && request.getRole() != ROLE_ADMIN && countActiveAdmins() <= 1) {
+            throw new BizException(400, "不能降级最后一个可用管理员");
         }
         target.setRole(request.getRole());
         target.setUpdateTime(new Date());
@@ -477,6 +461,16 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
         auditProfile(target.getId(), operatorId, "ADMIN_ROLE",
                 "角色调整为 " + request.getRole() + "；" + StrUtil.blankToDefault(request.getReason(), ""));
         return JsonData.ok();
+    }
+
+    /** 是否为管理员角色的账号——禁用/降级前的“最后一个管理员”保护共用此判断。 */
+    private boolean isActiveAdmin(User user) {
+        return user.getRole() != null && user.getRole() == ROLE_ADMIN;
+    }
+
+    private Long countActiveAdmins() {
+        return userDao.selectCount(Wrappers.lambdaQuery(User.class)
+                .eq(User::getRole, ROLE_ADMIN).eq(User::getStatus, STATUS_ENABLED));
     }
 
     private void updatePassword(User user, String newPassword, String action) {
@@ -509,6 +503,15 @@ public class UserServiceImpl extends ServiceImpl<UserDao, User> implements UserS
             throw new BizException(401, "请先登录");
         }
         return user.getId();
+    }
+
+    /** 当前登录用户实体，不存在即抛 404（改资料 / 改密码 / 换邮箱共用）。 */
+    private User currentUser() {
+        User user = getById(currentUserId());
+        if (user == null) {
+            throw new BizException(404, "用户不存在");
+        }
+        return user;
     }
 
     private void auditProfile(Long userId, Long operatorId, String action, String detail) {

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { errorMessage, http } from '../api/http'
 import { dateTime, money, orderStatus } from '../utils/format'
@@ -12,16 +12,89 @@ const notice = ref('')
 const confirming = ref(false)
 const review = ref({ orderNo: '', productId: 0, rating: 5, content: '' })
 
-async function load() {
+// 待支付时轮询订单状态：支付宝异步通知可能延迟，支付成功后页面需自动刷新，避免用户手动 F5。
+const POLL_INTERVAL = 2000
+const POLL_MAX_TIMES = 45
+const polling = ref(false)
+const pollTimeout = ref(false)
+let pollTimer: ReturnType<typeof setTimeout> | null = null
+let pollTimes = 0
+
+function clearPollTimer() {
+  if (pollTimer !== null) {
+    clearTimeout(pollTimer)
+    pollTimer = null
+  }
+}
+
+function stopPolling() {
+  clearPollTimer()
+  polling.value = false
+}
+
+async function fetchOrder() {
+  return http.get(`/order/v1/detail/${route.params.orderNo}`) as unknown as Promise<any>
+}
+
+async function loadLogistics() {
   try {
-    order.value = await http.get(`/order/v1/detail/${route.params.orderNo}`) as unknown as any
     logistics.value = await http.get(`/order/v1/logistics/${route.params.orderNo}`) as unknown as any
+  } catch {
+    // 物流信息加载失败不影响订单主状态展示
+  }
+}
+
+async function load() {
+  error.value = ''
+  try {
+    order.value = await fetchOrder()
+    await loadLogistics()
+    startPollingIfWaiting()
   } catch (e) {
     error.value = errorMessage(e)
   }
 }
 
+function startPollingIfWaiting() {
+  stopPolling()
+  pollTimeout.value = false
+  pollTimes = 0
+  if (order.value?.status === 0) {
+    polling.value = true
+    pollTimer = setTimeout(pollOnce, POLL_INTERVAL)
+  }
+}
+
+async function pollOnce() {
+  pollTimer = null
+  pollTimes += 1
+  try {
+    const latest = await fetchOrder()
+    order.value = latest
+    if (latest.status !== 0) {
+      // 已支付/已取消等终态：停止轮询并补拉物流
+      stopPolling()
+      await loadLogistics()
+      return
+    }
+  } catch {
+    // 单次查询失败（网络抖动等）不中断，继续重试到上限
+  }
+  if (pollTimes >= POLL_MAX_TIMES) {
+    polling.value = false
+    pollTimeout.value = true
+    return
+  }
+  pollTimer = setTimeout(pollOnce, POLL_INTERVAL)
+}
+
+async function manualRefresh() {
+  await load()
+}
+
 onMounted(load)
+
+onBeforeUnmount(stopPolling)
 
 function chooseReview(item: any) {
   review.value = {
@@ -78,6 +151,16 @@ async function confirmReceipt() {
         {{ confirming ? '正在确认…' : '确认收货' }}
       </button>
     </div>
+
+    <p v-if="polling" class="poll-banner">
+      <span class="poll-spinner" aria-hidden="true"></span>
+      正在确认支付结果，页面将自动刷新…
+    </p>
+    <p v-else-if="pollTimeout" class="error-banner">
+      支付结果仍在确认中，若已完成扣款请稍候片刻，或
+      <button type="button" class="text-button" @click="manualRefresh">手动刷新</button>
+    </p>
+
     <div class="split-layout">
       <div>
         <section class="panel">
@@ -127,3 +210,31 @@ async function confirmReceipt() {
     </div>
   </template>
 </template>
+
+<style scoped>
+.poll-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 18px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #eef2ea;
+  color: var(--accent-deep);
+  font-size: 13px;
+}
+.poll-spinner {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  border: 2px solid rgba(47, 74, 58, 0.25);
+  border-top-color: var(--accent-deep);
+  border-radius: 50%;
+  animation: poll-spin 0.8s linear infinite;
+}
+@keyframes poll-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+</style>

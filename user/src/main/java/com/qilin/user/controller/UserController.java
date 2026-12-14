@@ -3,6 +3,7 @@ package com.qilin.user.controller;
 
 import com.qilin.common.utils.JsonData;
 import com.qilin.common.annotation.AdminOnly;
+import com.qilin.common.exception.BizException;
 import com.qilin.common.utils.LoginUserHolder;
 import com.qilin.common.vo.LoginUser;
 import com.qilin.user.config.MailProperties;
@@ -37,6 +38,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.Duration;
+
 import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_UNREGISTER;
 
 /**
@@ -49,23 +52,26 @@ import static com.qilin.common.constants.BizCodeEnum.ACCOUNT_UNREGISTER;
 @RequestMapping("api/user/v1")
 public class UserController {
 
-    @Autowired
-    private UserService userService;
+    private final UserService userService;
+    private final ImageCaptchaService imageCaptchaService;
+    private final MailProperties mailProperties;
+    private final PointsService pointsService;
+    private final boolean secureCookie;
+    private final String internalToken;
 
-    @Autowired
-    private ImageCaptchaService imageCaptchaService;
-
-    @Autowired
-    private MailProperties mailProperties;
-
-    @Autowired
-    private PointsService pointsService;
-
-    @Value("${qilin.cookie.secure:false}")
-    private boolean secureCookie;
-
-    @Value("${qilin.internal.token}")
-    private String internalToken;
+    public UserController(UserService userService,
+                          ImageCaptchaService imageCaptchaService,
+                          MailProperties mailProperties,
+                          PointsService pointsService,
+                          @Value("${qilin.cookie.secure:false}") boolean secureCookie,
+                          @Value("${qilin.internal.token}") String internalToken) {
+        this.userService = userService;
+        this.imageCaptchaService = imageCaptchaService;
+        this.mailProperties = mailProperties;
+        this.pointsService = pointsService;
+        this.secureCookie = secureCookie;
+        this.internalToken = internalToken;
+    }
 
     /**
      * 注册
@@ -186,29 +192,26 @@ public class UserController {
     public JsonData changePoints(@RequestHeader("X-Internal-Token") String token,
                                  @RequestBody PointsChangeRequest request) {
         if (token == null || internalToken == null || !token.equals(internalToken)) {
-            throw new com.qilin.common.exception.BizException(403, "禁止访问");
+            throw new BizException(403, "禁止访问");
         }
         return JsonData.ok(pointsService.change(request));
     }
 
     private void writeAuthCookie(HttpServletResponse response, String token) {
+        setAuthCookie(response, token, Duration.ofDays(7));
+    }
+
+    private void clearAuthCookie(HttpServletResponse response) {
+        setAuthCookie(response, "", Duration.ZERO);
+    }
+
+    private void setAuthCookie(HttpServletResponse response, String token, Duration maxAge) {
         ResponseCookie cookie = ResponseCookie.from("qilin_token", token)
                 .httpOnly(true)
                 .secure(secureCookie)
                 .sameSite("Lax")
                 .path("/")
-                .maxAge(java.time.Duration.ofDays(7))
-                .build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
-    }
-
-    private void clearAuthCookie(HttpServletResponse response) {
-        ResponseCookie cookie = ResponseCookie.from("qilin_token", "")
-                .httpOnly(true)
-                .secure(secureCookie)
-                .sameSite("Lax")
-                .path("/")
-                .maxAge(0)
+                .maxAge(maxAge)
                 .build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }

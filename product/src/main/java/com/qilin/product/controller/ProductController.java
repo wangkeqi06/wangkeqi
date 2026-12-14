@@ -6,6 +6,7 @@ import com.qilin.common.exception.BizException;
 import com.qilin.common.utils.JsonData;
 import com.qilin.product.dto.ProductDto;
 import com.qilin.product.dto.ProductQuery;
+import com.qilin.product.es.ProductEsService;
 import com.qilin.product.service.ProductService;
 import com.qilin.product.vo.ProductDetailVo;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -33,11 +34,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("api/product/v1")
 public class ProductController {
 
+    /**
+     * 这里保留字段注入：ProductDetailErrorTest 会用 new ProductController() 构造控制器，
+     * 改成构造器注入会让该测试无法实例化（注入口径不一致会破坏既有测试）。
+     */
     @Autowired
     private ProductService productService;
 
     @Value("${qilin.internal.token}")
     private String internalToken;
+
+    /** ES 未启用时容器中没有该 Bean。 */
+    @Autowired(required = false)
+    private ProductEsService productEsService;
 
     /**
      * 前台商品列表（只返回上架商品）
@@ -113,6 +122,23 @@ public class ProductController {
     public JsonData delete(@PathVariable Long id) {
         productService.deleteProduct(id);
         return JsonData.ok();
+    }
+
+    /**
+     * 手动全量重建 ES 商品索引（管理员）。ES 未启用或不可用时返回明确错误。
+     */
+    @AdminOnly
+    @PostMapping("/admin/es/reindex")
+    public JsonData reindexEs() {
+        if (productEsService == null) {
+            return JsonData.ok("ES 未启用（qilin.elasticsearch.enabled=false）");
+        }
+        try {
+            int count = productEsService.reindexAll();
+            return JsonData.ok("重建完成，共 " + count + " 条");
+        } catch (Exception e) {
+            throw new BizException(500, "ES 索引重建失败：" + e.getMessage());
+        }
     }
 
     /**

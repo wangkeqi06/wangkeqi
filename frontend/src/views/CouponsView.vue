@@ -84,7 +84,7 @@ onMounted(load)
     <div>
       <span class="eyebrow">QILIN BENEFITS</span>
       <h1>优惠券</h1>
-      <p>领取、锁定、核销与退回均由服务端幂等处理，退款后权益状态同步恢复。</p>
+      <p>领取、锁定、核销与退回均由服务端做防重复处理，退款后权益状态同步恢复。</p>
     </div>
     <div class="benefit-summary">
       <div><strong>{{ availableCount }}</strong><span>张可使用</span></div>

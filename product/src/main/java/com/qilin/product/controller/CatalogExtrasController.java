@@ -1,5 +1,6 @@
 package com.qilin.product.controller;
 
+import com.alibaba.fastjson2.JSON;
 import com.qilin.common.annotation.AdminOnly;
 import com.qilin.common.constants.BizCodeEnum;
 import com.qilin.common.constants.Constants;
@@ -150,7 +151,7 @@ public class CatalogExtrasController {
     @AdminOnly
     @PutMapping("/reviews/{reviewId}/reply")
     public JsonData replyReview(@PathVariable Long reviewId, @RequestParam String reply) {
-        if (reply == null || reply.isBlank() || reply.length() > 1000) {
+        if (reply.isBlank() || reply.length() > 1000) {
             throw new BizException(400, "回复内容应为 1-1000 个字符");
         }
         int updated = jdbcTemplate.update(
@@ -226,9 +227,11 @@ public class CatalogExtrasController {
         if (values == null || values.isEmpty()) {
             return "[]";
         }
-        return values.stream().filter(value -> value != null && !value.isBlank())
-                .limit(6).map(value -> "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"")
-                .reduce((left, right) -> left + "," + right).map(value -> "[" + value + "]").orElse("[]");
+        // 过滤空串后交给 fastjson 序列化，避免手写转义
+        return JSON.toJSONString(values.stream()
+                .filter(value -> value != null && !value.isBlank())
+                .limit(6)
+                .toList());
     }
 
     private void assertOnSale(Long productId) {

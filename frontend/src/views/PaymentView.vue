@@ -67,6 +67,12 @@ onMounted(loadOrder)
   </div>
   <p v-if="error" class="error-banner">{{ error }}</p>
   <div v-if="initializing" class="loading">正在加载订单…</div>
+  <section v-else-if="order && order.status === 1" class="panel" style="max-width:760px;margin:0 auto;text-align:center">
+    <span class="eyebrow">ORDER {{ route.params.orderNo }}</span>
+    <h2 style="font-size:44px;margin:20px 0">支付已完成</h2>
+    <p style="color:var(--muted)">订单已支付，可前往订单详情查看发货进度。</p>
+    <RouterLink :to="`/orders/${route.params.orderNo}`" class="primary-button" style="margin-top:22px">查看订单</RouterLink>
+  </section>
   <section v-else-if="order && !payment" class="panel payment-choice">
     <span class="eyebrow">ORDER {{ route.params.orderNo }}</span>
     <p style="color:var(--muted)">应付金额</p>

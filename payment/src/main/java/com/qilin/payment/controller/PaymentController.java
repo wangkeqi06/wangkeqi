@@ -11,7 +11,6 @@ import com.qilin.payment.entity.PaymentOrder;
 import com.qilin.payment.service.PaymentService;
 import com.qilin.payment.service.PaymentVerifier;
 import com.qilin.payment.config.PaymentProperties;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -40,14 +39,22 @@ import java.util.Map;
 @RequestMapping("api/payment/v1")
 public class PaymentController {
 
-    @Autowired
-    private PaymentService paymentService;
+    private static final String CHANNEL_MOCK = "MOCK";
+    private static final String CHANNEL_ALIPAY = "ALIPAY";
+    private static final String TRADE_SUCCESS = "TRADE_SUCCESS";
+    private static final String TRADE_FINISHED = "TRADE_FINISHED";
 
-    @Value("${qilin.internal.token}")
-    private String internalToken;
+    private final PaymentService paymentService;
+    private final PaymentProperties properties;
+    private final String internalToken;
 
-    @Autowired
-    private PaymentProperties properties;
+    public PaymentController(PaymentService paymentService,
+                             PaymentProperties properties,
+                             @Value("${qilin.internal.token}") String internalToken) {
+        this.paymentService = paymentService;
+        this.properties = properties;
+        this.internalToken = internalToken;
+    }
 
     @PostMapping("/internal/create")
     public JsonData create(@RequestHeader("X-Internal-Token") String token,
@@ -60,10 +67,10 @@ public class PaymentController {
         data.put("amount", order.getAmount());
         data.put("status", order.getStatus());
         data.put("channel", order.getChannel());
-        boolean pending = order.getStatus() != null && order.getStatus() == 0;
+        boolean pending = isPending(order);
         data.put("payUrl", pending ? paymentService.buildPayUrl(order) : null);
         data.put("payHtml", pending ? paymentService.checkoutHtml(order) : null);
-        data.put("mock", "MOCK".equals(order.getChannel()));
+        data.put("mock", CHANNEL_MOCK.equals(order.getChannel()));
         return JsonData.ok(data);
     }
 
@@ -84,10 +91,10 @@ public class PaymentController {
     @GetMapping(value = "/alipay/form/{payNo}", produces = MediaType.TEXT_HTML_VALUE)
     public String alipayForm(@PathVariable String payNo) {
         PaymentOrder order = requireOwnPayment(payNo);
-        if (!"ALIPAY".equals(order.getChannel())) {
+        if (!CHANNEL_ALIPAY.equals(order.getChannel())) {
             throw new BizException(400, "该支付单不是支付宝渠道");
         }
-        if (order.getStatus() == null || order.getStatus() != 0) {
+        if (!isPending(order)) {
             throw new BizException(BizCodeEnum.PAY_STATUS_ERROR);
         }
         String html = paymentService.checkoutHtml(order);
@@ -143,7 +150,7 @@ public class PaymentController {
                 return "failure";
             }
             String tradeStatus = params.get("trade_status");
-            if (!"TRADE_SUCCESS".equals(tradeStatus) && !"TRADE_FINISHED".equals(tradeStatus)) {
+            if (!isTradeSuccessful(tradeStatus)) {
                 return "success";
             }
             paymentService.confirmAlipay(params.get("out_trade_no"), params.get("trade_no"),
@@ -163,10 +170,9 @@ public class PaymentController {
                     && equalsOptional(properties.getAlipaySellerId(), params.get("seller_id"))) {
                 String payNo = params.get("out_trade_no");
                 PaymentOrder order = paymentService.getByPayNo(payNo);
-                if (order != null && "ALIPAY".equals(order.getChannel())
+                if (order != null && CHANNEL_ALIPAY.equals(order.getChannel())
                         && PaymentVerifier.amountMatches(order.getAmount(), params.get("total_amount"))) {
-                    if ("TRADE_SUCCESS".equals(params.get("trade_status"))
-                            || "TRADE_FINISHED".equals(params.get("trade_status"))) {
+                    if (isTradeSuccessful(params.get("trade_status"))) {
                         paymentService.confirmAlipay(order.getPayNo(), params.get("trade_no"),
                                 new BigDecimal(params.get("total_amount")));
                     } else {
@@ -235,5 +241,15 @@ public class PaymentController {
         return properties.getAlipayPublicKey() != null
                 && !properties.getAlipayPublicKey().isBlank()
                 && AlipaySignature.rsaCheckV1(params, properties.getAlipayPublicKey(), "UTF-8", "RSA2");
+    }
+
+    /** 支付单是否待支付（status=0） */
+    private boolean isPending(PaymentOrder order) {
+        return order.getStatus() != null && order.getStatus() == 0;
+    }
+
+    /** 支付宝交易成功的两种终态 */
+    private boolean isTradeSuccessful(String tradeStatus) {
+        return TRADE_SUCCESS.equals(tradeStatus) || TRADE_FINISHED.equals(tradeStatus);
     }
 }

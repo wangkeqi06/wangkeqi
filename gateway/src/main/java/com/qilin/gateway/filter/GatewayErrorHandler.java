@@ -41,8 +41,7 @@ public class GatewayErrorHandler implements ErrorWebExceptionHandler {
             case NOT_FOUND -> "请求的资源不存在";
             default -> "系统繁忙，请稍后再试";
         };
-        String code = status == HttpStatus.NOT_FOUND
-                ? "404" : String.valueOf(status.value());
+        String code = String.valueOf(status.value());
         log.error("gateway request failed path={}, status={}",
                 exchange.getRequest().getPath().value(), status.value(), error);
 

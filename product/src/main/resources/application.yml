@@ -34,6 +34,17 @@ spring:
           instances:
             order-service:
               - uri: ${ORDER_SERVICE_URL:http://${ip}:8002}
+  elasticsearch:
+    uris: ${ES_URIS:http://192.168.160.128:9200}
+    username: ${ES_USERNAME:}
+    password: ${ES_PASSWORD:}
+
+qilin:
+  elasticsearch:
+    # 默认启用：商品关键词搜索走 ES+IK；ES/IK 不可用或查询异常时自动降级 MySQL。
+    enabled: ${ES_ENABLED:true}
+    index: ${ES_PRODUCT_INDEX:qilin_product}
+    reindex-if-empty: ${ES_REINDEX_IF_EMPTY:true}
 
 mybatis-plus:
   global-config:

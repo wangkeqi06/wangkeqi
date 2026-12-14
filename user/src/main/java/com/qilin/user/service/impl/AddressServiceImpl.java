@@ -54,10 +54,7 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
         }
 
         save(address);
-
-        AddressVo addressVo = new AddressVo();
-        BeanUtils.copyProperties(address, addressVo);
-        return addressVo;
+        return toVo(address);
     }
 
     /**
@@ -96,12 +93,9 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
      */
     @Override
     public List<AddressVo> listByLoginUser() {
-        List<Address> list = listByUserId(LoginUserHolder.get().getId());
-        return list.stream().map(obj -> {
-            AddressVo addressVo = new AddressVo();
-            BeanUtils.copyProperties(obj, addressVo);
-            return addressVo;
-        }).collect(Collectors.toList());
+        return listByUserId(LoginUserHolder.get().getId()).stream()
+                .map(this::toVo)
+                .collect(Collectors.toList());
     }
 
     /**
@@ -121,9 +115,14 @@ public class AddressServiceImpl extends ServiceImpl<AddressDao, Address> impleme
         if (address == null || !userId.equals(address.getUserId())) {
             return null;
         }
-        AddressVo addressVo = new AddressVo();
-        BeanUtils.copyProperties(address, addressVo);
-        return addressVo;
+        return toVo(address);
+    }
+
+    /** Address -> AddressVo 的唯一转换点 */
+    private AddressVo toVo(Address address) {
+        AddressVo vo = new AddressVo();
+        BeanUtils.copyProperties(address, vo);
+        return vo;
     }
 
     /**

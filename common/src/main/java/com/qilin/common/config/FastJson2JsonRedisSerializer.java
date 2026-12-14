@@ -25,6 +25,18 @@ public class FastJson2JsonRedisSerializer<T> implements RedisSerializer<T> {
         this.clazz = clazz;
     }
 
+    /**
+     * 构造带类型信息的序列化器：写时带 @type，读时按 @type 还原。
+     * 这两个 Feature 必须成对出现，否则取出来的是 JSONObject，一强转就 ClassCastException。
+     * RedisTemplate 与 Spring Cache 两处配置共用，避免各写一遍再走偏。
+     */
+    public static <T> FastJson2JsonRedisSerializer<T> withTypeInfo(Class<T> clazz) {
+        FastJson2JsonRedisSerializer<T> serializer = new FastJson2JsonRedisSerializer<>(clazz);
+        serializer.setJsonWriterFeatures(JSONWriter.Feature.WriteClassName);
+        serializer.setJsonReaderFeatures(JSONReader.Feature.SupportAutoType);
+        return serializer;
+    }
+
     @Override
     @Nullable
     public byte[] serialize(@Nullable T t) {

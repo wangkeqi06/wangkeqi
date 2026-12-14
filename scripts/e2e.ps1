@@ -4,6 +4,22 @@ $ErrorActionPreference = 'Continue'
 # 脚本位于 scripts/ 目录，仓库根是其上一级
 $repo = Split-Path -Parent $PSScriptRoot
 $G = 'http://127.0.0.1:8080'
+
+# 管理员口令来自 config/.env（交付版本已轮换为强口令），不要在脚本里写死。
+$envFile = Join-Path $repo 'config/.env'
+if (Test-Path $envFile) {
+  foreach ($line in Get-Content $envFile) {
+    if ($line -match '^\s*([A-Z][A-Z0-9_]*)\s*=(.*)$') {
+      $name = $matches[1]; $value = $matches[2].Trim()
+      if (($value.StartsWith('"') -and $value.EndsWith('"')) -or ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+        $value = $value.Substring(1, $value.Length - 2)
+      }
+      if ($null -eq [Environment]::GetEnvironmentVariable($name)) {
+        [Environment]::SetEnvironmentVariable($name, $value, 'Process')
+      }
+    }
+  }
+}
 $script:pass = 0; $script:fail = 0
 $failList = @()
 
@@ -36,10 +52,19 @@ function Login($mail, $pwd) {
 }
 
 '=== 0. 登录 ==='
-$tk = Login 'admin@shop.com' '123456'
+$tk = Login $env:SHOP_ADMIN_EMAIL $env:SHOP_ADMIN_PASSWORD
 $H = @{ Authorization = $tk }
 "  token 长度 $($tk.Length)"
 Check '管理员登录' { if (-not $tk) { throw 'token 为空' } $true }
+
+'=== 0.5 选一个库存充足的在售商品（不写死 SKU，避免被历次回归消耗光）==='
+$candidates = (Api Get '/product/v1/list?pageNum=1&pageSize=50&inStock=true&sort=price_asc').data.records
+$buy = $candidates | Where-Object { $_.stock -ge 5 } | Select-Object -First 1
+if (-not $buy) { throw '没有库存 ≥5 的在售商品，无法继续回归（请先补货）' }
+$buyDetail = (Api Get "/product/v1/detail/$($buy.id)").data
+$buySku = $buyDetail.skus | Where-Object { $_.stock -ge 5 } | Select-Object -First 1
+if (-not $buySku) { throw "商品 $($buy.id) 没有库存 ≥5 的 SKU" }
+"  下单商品 $($buy.name) / SKU $($buySku.id) / 库存 $($buySku.stock)"
 
 '=== 1. 商品与目录 ==='
 Check '商品列表' { (Api Get '/product/v1/list?pageNum=1&pageSize=5').data.records.Count -gt 0 }
@@ -57,7 +82,9 @@ Check '收藏/取消收藏' {
 }
 
 '=== 2. 购物车（增改删清）==='
-Check '加购' { (Api Post '/product/v1/cart/add?productId=2&num=1' $H).code -eq 200 }
+# 先清空，保证后面 items[0] 就是本次加购的条目
+Api Delete '/product/v1/cart/clear' $H | Out-Null
+Check '加购' { (Api Post "/product/v1/cart/add?productId=$($buy.id)&num=1" $H).code -eq 200 }
 Check '购物车列表' { (Api Get '/product/v1/cart/list' $H).data.items.Count -gt 0 }
 Check '角标计数' { $null -ne (Api Get '/product/v1/cart/count' $H).data }
 $itemKey = (Api Get '/product/v1/cart/list' $H).data.items[0].itemKey
@@ -69,7 +96,7 @@ Check '删除单项（DELETE /remove）' {
   (Api Delete "/product/v1/cart/remove?itemKey=$itemKey" $H).code -eq 200
   (Api Get '/product/v1/cart/list' $H).data.items.Count -eq 0
 }
-Check '重新加购用于下单' { (Api Post '/product/v1/cart/add?productId=2&num=1' $H).code -eq 200 }
+Check '重新加购用于下单' { (Api Post "/product/v1/cart/add?productId=$($buy.id)&num=1" $H).code -eq 200 }
 
 '=== 3. 地址 ==='
 Check '地址列表' { (Api Get '/user/v1/address/list' $H).data.Count -gt 0 }
@@ -110,7 +137,7 @@ Check '重复领取被拒（限领 1）' {
 
 '=== 5. 下单 → 支付 → 发货 → 物流 → 售后 ==='
 $tradeNo = "E2E-" + (Get-Date -Format 'yyyyMMddHHmmssfff')
-$order = Api Post '/order/v1/create' $H (@{ tradeNo = $tradeNo; addressId = $addrId; remark = '全功能回归'; items = @(@{ productId = 2; skuId = 3; num = 1 }) } | ConvertTo-Json -Depth 5)
+$order = Api Post '/order/v1/create' $H (@{ tradeNo = $tradeNo; addressId = $addrId; remark = '全功能回归'; items = @(@{ productId = $buy.id; skuId = $buySku.id; num = 1 }) } | ConvertTo-Json -Depth 5)
 $orderNo = $order.data.orderNo
 "  订单号 $orderNo / 金额 $($order.data.payAmount)"
 Check '创建订单' { $order.code -eq 200 -and $orderNo }
@@ -239,7 +266,7 @@ Check '入口 CSS 可加载' {
 }
 
 '=== 10. 支付宝渠道（沙箱收银台 + 状态一致性）==='
-$aliOrder = (Api Post '/order/v1/create' $H (@{ tradeNo = "ALI" + (Get-Date -Format 'HHmmssfff'); addressId = $addrId; items = @(@{ productId = 11; skuId = 13; num = 1 }) } | ConvertTo-Json -Depth 5)).data.orderNo
+$aliOrder = (Api Post '/order/v1/create' $H (@{ tradeNo = "ALI" + (Get-Date -Format 'HHmmssfff'); addressId = $addrId; items = @(@{ productId = $buy.id; skuId = $buySku.id; num = 1 }) } | ConvertTo-Json -Depth 5)).data.orderNo
 $aliPay = Api Post "/order/v1/pay/$aliOrder`?channel=alipay" $H $null
 Check '支付宝下单返回收银台表单' {
   $aliPay.code -eq 200 -and $aliPay.data.channel -eq 'ALIPAY' -and $aliPay.data.payHtml -match 'alipay.trade.page.pay'
@@ -258,6 +285,8 @@ Check '支付宝支付单可主动查询且状态不被回滚' {
   # 未支付单两次查询后仍是 0，若被回滚/乱写则 status 会变
   [int]$q2.data.localStatus -eq 0
 }
+# 收尾：取消这笔未支付的支付宝订单，释放预占库存，避免多次回归把库存耗光
+Api Put "/order/v1/cancel/$aliOrder" $H $null | Out-Null
 
 ''
 "通过 $script:pass   失败 $script:fail"

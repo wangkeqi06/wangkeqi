@@ -50,10 +50,23 @@ spring:
           predicates:
             - Path=/api/ai/**
 
-  # 静态资源：classpath:/static 下的 html/css/js 直接由网关返回
+    # Sentinel 网关限流。dashboard 为空时不连接控制台，规则由代码加载；
+    # 本地启动不依赖 Sentinel Dashboard。
+    sentinel:
+      enabled: ${SENTINEL_ENABLED:true}
+      transport:
+        dashboard: ${SENTINEL_DASHBOARD:}
+        port: ${SENTINEL_PORT:8719}
+      eager: false
+      filter:
+        enabled: true
+
+  # 静态资源：优先读项目下的 frontend/dist（开发时实时生效），
+  # 兼容工作目录是项目根、gateway 模块目录两种启动方式（IDEA / 命令行），
+  # 最后兜底 classpath:/static/（maven 构建时已把 dist 打进 jar）。
   web:
     resources:
-      static-locations: file:${user.dir}/frontend/dist/,classpath:/static/
+      static-locations: file:${user.dir}/frontend/dist/,file:${user.dir}/../frontend/dist/,classpath:/static/
       cache:
         period: 0
 

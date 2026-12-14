@@ -17,6 +17,7 @@ import reactor.core.publisher.Mono;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 网关统一鉴权过滤器
@@ -44,9 +45,7 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
 
     /** 完全不校验的具体路径 */
     private static final List<String> WHITE_EXACT = List.of(
-            "/", "/index.html", "/login.html", "/register.html",
-            "/product.html", "/cart.html", "/checkout.html", "/orders.html",
-            "/order.html", "/pay.html", "/mine.html", "/admin.html",
+            "/", "/index.html",
             "/favicon.ico",
             "/actuator",
             "/actuator/health",
@@ -61,6 +60,22 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
             "/api/payment/v1/alipay/notify",
             "/api/payment/v1/alipay/return"
     );
+
+    /** 游客可访问的商品接口（只放行这三个"浏览类"GET，后台的 /page 不放） */
+    private static final List<String> PUBLIC_GET_PATHS = List.of(
+            "/api/product/v1/list",
+            "/api/product/v1/detail/",
+            "/api/product/v1/category/tree",
+            "/api/product/v1/reviews",
+            "/api/product/v1/brands",
+            "/api/coupon/v1/center",
+            "/api/seckill/v1/activities",
+            "/api/ai/v1/service-info"
+    );
+
+    /** 静态资源后缀：命中即放行，不需要登录 */
+    private static final Set<String> STATIC_SUFFIXES =
+            Set.of(".html", ".css", ".js", ".png", ".jpg", ".svg", ".webp", ".ico");
 
     private final JwtVerifier jwtVerifier;
 
@@ -110,18 +125,6 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
         return chain.filter(exchange.mutate().request(request).build());
     }
 
-    /** 游客可访问的商品接口（只放行这三个"浏览类"GET，后台的 /page 不放） */
-    private static final List<String> PUBLIC_GET_PATHS = List.of(
-            "/api/product/v1/list",
-            "/api/product/v1/detail/",
-            "/api/product/v1/category/tree",
-            "/api/product/v1/reviews",
-            "/api/product/v1/brands",
-            "/api/coupon/v1/center",
-            "/api/seckill/v1/activities",
-            "/api/ai/v1/service-info"
-    );
-
     /**
      * 白名单判断
      *
@@ -129,34 +132,29 @@ public class JwtAuthFilter implements GlobalFilter, Ordered {
      * 而且下游还有 @AdminOnly 做二次校验（纵深防御）。
      */
     private boolean isWhitelisted(String path, String method) {
-        if (WHITE_EXACT.contains(path)) {
+        if (WHITE_EXACT.contains(path) || hasStaticSuffix(path)) {
             return true;
         }
-        if (path.endsWith(".html") || path.endsWith(".css") || path.endsWith(".js")
-                || path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".svg")
-                || path.endsWith(".webp")
-                || path.endsWith(".ico")) {
+        if (WHITE_PREFIXES.stream().anyMatch(path::startsWith)) {
             return true;
         }
-        for (String prefix : WHITE_PREFIXES) {
-            if (path.startsWith(prefix)) {
-                return true;
-            }
-        }
-        // 商品浏览：只放行"列表/详情/分类树"这三个 GET；
+        // 商品浏览：只放行"列表/详情/分类树"这几个 GET；
         // 后台分页 /page、购物车、增删改都必须登录
         if (HttpMethod.GET.name().equals(method)) {
             if (!path.startsWith("/api/")) {
                 return true;
             }
-            for (String publicPath : PUBLIC_GET_PATHS) {
-                if (path.startsWith(publicPath)) {
-                    return true;
-                }
+            if (PUBLIC_GET_PATHS.stream().anyMatch(path::startsWith)) {
+                return true;
             }
         }
         // 其它一律需要登录
         return false;
+    }
+
+    private boolean hasStaticSuffix(String path) {
+        int dot = path.lastIndexOf('.');
+        return dot >= 0 && STATIC_SUFFIXES.contains(path.substring(dot));
     }
 
     private Mono<Void> reject(ServerWebExchange exchange, HttpStatus status, int code, String msg) {

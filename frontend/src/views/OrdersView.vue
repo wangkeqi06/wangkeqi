@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref } from 'vue'
 import EmptyState from '../components/EmptyState.vue'
 import { errorMessage, http } from '../api/http'
 import { dateTime, money, orderStatus } from '../utils/format'
@@ -77,7 +77,19 @@ async function confirmReceipt(orderNo: string) {
   }
 }
 
-onMounted(load)
+// 浏览器后退可能从 bfcache 恢复页面，此时 onMounted 不会再次触发，需要手动刷新订单状态。
+function handlePageShow(event: PageTransitionEvent) {
+  if (event.persisted) load()
+}
+
+onMounted(() => {
+  load()
+  window.addEventListener('pageshow', handlePageShow)
+})
+
+onBeforeUnmount(() => {
+  window.removeEventListener('pageshow', handlePageShow)
+})
 </script>
 
 <template>

@@ -13,7 +13,6 @@ import com.qilin.product.entity.ProductCategory;
 import com.qilin.product.service.ProductCategoryService;
 import com.qilin.product.vo.ProductCategoryVo;
 import org.springframework.beans.BeanUtils;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -28,8 +27,11 @@ import java.util.List;
 public class ProductCategoryServiceImpl extends ServiceImpl<ProductCategoryDao, ProductCategory>
         implements ProductCategoryService {
 
-    @Autowired
-    private ProductDao productDao;
+    private final ProductDao productDao;
+
+    public ProductCategoryServiceImpl(ProductDao productDao) {
+        this.productDao = productDao;
+    }
 
     /**
      * 分类树：把平铺的分类按 parentId 组装成树

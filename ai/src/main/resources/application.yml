@@ -42,7 +42,7 @@ mybatis-plus:
 qilin:
   ai:
     provider: ${AI_PROVIDER:ollama}
-    base-url: ${AI_BASE_URL:http://192.168.160.1:11434}
+    base-url: ${AI_BASE_URL:http://127.0.0.1:11434}
     api-key: ${AI_API_KEY:}
     chat-model: ${AI_CHAT_MODEL:qwen2.5:0.5b}
     embedding-model: ${AI_EMBEDDING_MODEL:nomic-embed-text}

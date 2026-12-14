@@ -12,6 +12,7 @@ import lombok.Getter;
  *   29xxxx 购物车 / 30xxxx 订单 / 31xxxx 支付
  * 约定：200 = 成功，其它都是失败。前端只看 code，弹窗直接用 msg。
  */
+@Getter
 public enum BizCodeEnum {
 
     /**
@@ -73,9 +74,7 @@ public enum BizCodeEnum {
     PAY_CHANNEL_ERROR(310006, "不支持的支付方式");
 
 
-    @Getter
     private final String message;
-    @Getter
     private final int code;
 
     /**

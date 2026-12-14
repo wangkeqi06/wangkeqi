@@ -3,7 +3,6 @@ package com.qilin.order.controller;
 import com.qilin.common.utils.JsonData;
 import com.qilin.order.dto.OrderCreateDto;
 import com.qilin.order.service.OrderService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,8 +21,11 @@ import java.util.Map;
 @RequestMapping("api/order/v1")
 public class OrderController {
 
-    @Autowired
-    private OrderService orderService;
+    private final OrderService orderService;
+
+    public OrderController(OrderService orderService) {
+        this.orderService = orderService;
+    }
 
     /**
      * 下单
@@ -76,7 +78,7 @@ public class OrderController {
      * 支付回调（支付中心的服务端调用，不需要用户登录）
      *
      * 参数：payNo / orderNo / amount / status / timestamp / sign
-     * 必须验签 + 核对金额 + 幂等，三者缺一不可。
+     * 必须验签 + 核对金额 + 防重复回调，三者缺一不可。
      */
     @PostMapping("/pay/notify")
     public JsonData payNotify(@RequestBody Map<String, String> params) {

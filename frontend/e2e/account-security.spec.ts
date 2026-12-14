@@ -87,7 +87,7 @@ test('captcha refresh, account recovery, profile, password and email security', 
   await page.getByLabel('详细地址').fill('文三路 88 号账户安全测试地址')
   await page.getByRole('button', { name: '保存地址' }).click()
   await expect(page.getByText('收货地址已新增')).toBeVisible()
-  const addressCard = page.locator('.notification-card', { hasText: '账户测试用户' })
+  const addressCard = page.locator('.address-card', { hasText: '账户测试用户' })
   await expect(addressCard).toBeVisible()
   await addressCard.getByRole('button', { name: '编辑' }).click()
   await page.getByLabel('详细地址').fill('文三路 99 号地址修改验证')

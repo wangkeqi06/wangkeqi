@@ -1,6 +1,7 @@
 package com.qilin.order.service;
 
 import cn.hutool.core.util.StrUtil;
+import com.alibaba.fastjson2.JSON;
 import com.qilin.common.constants.BizCodeEnum;
 import com.qilin.common.constants.Constants;
 import com.qilin.common.constants.Constants.OrderStatusEnum;
@@ -27,12 +28,16 @@ import java.math.RoundingMode;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
 
+/**
+ * 订单履约链路：发货、收货、物流、售后（审核 / 退货入库 / 退款）与补偿任务重试。
+ */
 @Slf4j
 @Service
 public class OrderLifecycleService {
@@ -43,6 +48,17 @@ public class OrderLifecycleService {
     private static final int SALE_REFUNDED = 3;
     private static final int SALE_RETURNING = 4;
     private static final int SALE_RETURN_RECEIVED = 5;
+
+    /** 售后单“处理中”的状态集合：待审核 / 审核通过 / 退货中 / 已入库。 */
+    private static final String AFTER_SALE_ACTIVE = "(0,1,4,5)";
+
+    private static final Map<Integer, String> STATUS_NAMES = new HashMap<>();
+
+    static {
+        for (OrderStatusEnum value : OrderStatusEnum.values()) {
+            STATUS_NAMES.put(value.getIndex(), value.getName());
+        }
+    }
 
     private final JdbcTemplate jdbc;
     private final CouponFeignService couponFeignService;
@@ -74,10 +90,14 @@ public class OrderLifecycleService {
                 || blank(request.getTrackingNo())) {
             throw new BizException(400, "发货信息不完整");
         }
-        Map<String, Object> order = order(request.getOrderNo());
+        String orderNo = request.getOrderNo();
+        String company = request.getShippingCompany().trim();
+        String trackingNo = request.getTrackingNo().trim();
+
+        Map<String, Object> order = order(orderNo);
         int status = number(order.get("status"));
-        if (status == OrderStatusEnum.SHIPPED.getIndex()
-                && request.getTrackingNo().trim().equals(String.valueOf(order.get("tracking_no")))) {
+        // 同一运单重复发货：幂等返回
+        if (status == OrderStatusEnum.SHIPPED.getIndex() && trackingNo.equals(String.valueOf(order.get("tracking_no")))) {
             return;
         }
         transition(OrderStatusEnum.PAID, OrderStatusEnum.SHIPPED, status);
@@ -85,17 +105,13 @@ public class OrderLifecycleService {
                 UPDATE orders
                 SET status=?, shipping_company=?, tracking_no=?, shipped_time=NOW(), update_time=NOW()
                 WHERE order_no=? AND status=?
-                """, OrderStatusEnum.SHIPPED.getIndex(), request.getShippingCompany().trim(),
-                request.getTrackingNo().trim(), request.getOrderNo(),
+                """, OrderStatusEnum.SHIPPED.getIndex(), company, trackingNo, orderNo,
                 OrderStatusEnum.PAID.getIndex());
         requireChanged(changed, "订单状态已变化，不能重复发货");
-        jdbc.update("INSERT INTO logistics_event(order_no, description, location) VALUES (?, ?, ?)",
-                request.getOrderNo(), "商家已发货，运单号 " + request.getTrackingNo().trim(), "仓库");
-        history(request.getOrderNo(), status, OrderStatusEnum.SHIPPED.getIndex(),
-                operatorId, "管理员发货");
-        notification(((Number) order.get("user_id")).longValue(), "订单已发货",
-                "订单 " + request.getOrderNo() + " 已由 " + request.getShippingCompany().trim()
-                        + " 发出，运单号 " + request.getTrackingNo().trim());
+        appendLogisticsEvent(orderNo, "商家已发货，运单号 " + trackingNo, "仓库");
+        history(orderNo, status, OrderStatusEnum.SHIPPED.getIndex(), operatorId, "管理员发货");
+        notifyUser(((Number) order.get("user_id")).longValue(), "订单已发货",
+                "订单 " + orderNo + " 已由 " + company + " 发出，运单号 " + trackingNo);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -113,7 +129,7 @@ public class OrderLifecycleService {
                 OrderStatusEnum.SHIPPED.getIndex());
         requireChanged(changed, "订单状态已变化，不能重复确认收货");
         history(orderNo, status, OrderStatusEnum.FINISHED.getIndex(), userId, "用户确认收货");
-        notification(userId, "订单已完成",
+        notifyUser(userId, "订单已完成",
                 "订单 " + orderNo + " 已确认收货，现在可以评价商品或申请售后。");
     }
 
@@ -141,16 +157,12 @@ public class OrderLifecycleService {
         if (description.length() > 255 || (location != null && location.length() > 128)) {
             throw new BizException(400, "物流轨迹内容过长");
         }
-        Map<String, Object> order = oneForUpdate(
-                "SELECT * FROM orders WHERE order_no=?", request.getOrderNo());
+        Map<String, Object> order = oneForUpdate("SELECT * FROM orders WHERE order_no=?", request.getOrderNo());
         if (order.get("shipped_time") == null) {
             throw new BizException(409, "订单尚未发货，不能录入物流轨迹");
         }
-        jdbc.update("""
-                INSERT INTO logistics_event(order_no, description, location)
-                VALUES (?, ?, ?)
-                """, request.getOrderNo(), description, location);
-        notification(((Number) order.get("user_id")).longValue(), "物流状态更新",
+        appendLogisticsEvent(request.getOrderNo(), description, location);
+        notifyUser(((Number) order.get("user_id")).longValue(), "物流状态更新",
                 "订单 " + request.getOrderNo() + "：" + description
                         + (location == null ? "" : "（" + location + "）"));
         log.info("管理员录入物流轨迹 orderNo={}, operatorId={}, description={}",
@@ -160,12 +172,15 @@ public class OrderLifecycleService {
     @Transactional(rollbackFor = Exception.class)
     public String applyAfterSale(AfterSaleRequest request, Long userId) {
         validateAfterSale(request);
-        List<Map<String, Object>> existingRequest = jdbc.queryForList("""
+
+        // 同一 request_id 重复提交：直接返回已存在的售后单号
+        List<Map<String, Object>> existing = jdbc.queryForList("""
                 SELECT after_sale_no FROM after_sale WHERE user_id=? AND request_id=?
                 """, userId, request.getRequestId());
-        if (!existingRequest.isEmpty()) {
-            return String.valueOf(existingRequest.get(0).get("after_sale_no"));
+        if (!existing.isEmpty()) {
+            return String.valueOf(existing.get(0).get("after_sale_no"));
         }
+
         Map<String, Object> order = oneForUpdate(
                 "SELECT * FROM orders WHERE order_no=? AND user_id=?", request.getOrderNo(), userId);
         int status = number(order.get("status"));
@@ -174,39 +189,56 @@ public class OrderLifecycleService {
                 OrderStatusEnum.PARTIALLY_REFUNDED.getIndex()).contains(status)) {
             throw new BizException(409, "当前订单状态不能申请售后");
         }
+
         String type = request.getType().toUpperCase();
-        if (!type.equals("REFUND") && !type.equals("RETURN")) {
+        boolean refundOnly = "REFUND".equals(type);
+        boolean returnFlow = "RETURN".equals(type);
+        if (!refundOnly && !returnFlow) {
             throw new BizException(400, "售后类型仅支持仅退款或退货退款");
         }
-        if (type.equals("REFUND") && status != OrderStatusEnum.PAID.getIndex()
-                && request.getItems() != null && !request.getItems().isEmpty()) {
+        boolean paidNotShipped = status == OrderStatusEnum.PAID.getIndex();
+        boolean hasItems = request.getItems() != null && !request.getItems().isEmpty();
+        // 已发货/已完成的订单，只要买家勾了具体商品，就必须走退货退款（货要退回仓库）。
+        // 不勾商品 = 整单退款，属于"商家同意不要求退货"的正常场景，仍由管理员审核把关，
+        // 因此这里保留原语义，只在带明细时拦截。
+        if (refundOnly && !paidNotShipped && hasItems) {
             throw new BizException(400, "已发货订单请选择退货退款以完成退货入库");
         }
-        if (type.equals("RETURN") && status == OrderStatusEnum.PAID.getIndex()) {
+        if (returnFlow && paidNotShipped) {
             throw new BizException(400, "未发货订单无需退货，请选择仅退款");
         }
-        List<Map<String, Object>> active = jdbc.queryForList("""
-                SELECT after_sale_no FROM after_sale
-                WHERE order_no=? AND status IN (0,1,4,5) FOR UPDATE
-                """, request.getOrderNo());
+
+        List<Map<String, Object>> active = jdbc.queryForList(
+                "SELECT after_sale_no FROM after_sale WHERE order_no=? AND status IN " + AFTER_SALE_ACTIVE + " FOR UPDATE",
+                request.getOrderNo());
         if (!active.isEmpty()) {
             throw new BizException(409, "该订单已有处理中的售后申请");
         }
 
+        List<SaleItem> saleItems = resolveSaleItems(request, order, type);
         BigDecimal refund = request.getRefundAmount().setScale(2, RoundingMode.HALF_UP);
         BigDecimal paid = decimal(order.get("pay_amount"));
-        BigDecimal reserved = jdbc.queryForObject("""
-                SELECT COALESCE(SUM(refund_amount),0) FROM after_sale
-                WHERE order_no=? AND status IN (1,3,4,5)
-                """, BigDecimal.class, request.getOrderNo());
-        reserved = reserved == null ? BigDecimal.ZERO : reserved;
+        BigDecimal reserved = allocatedRefundAmount(request.getOrderNo());
         if (refund.compareTo(BigDecimal.ZERO) <= 0 || reserved.add(refund).compareTo(paid) > 0) {
             throw new BizException(400, "退款金额必须大于 0，且累计退款不能超过实付金额");
         }
-
-        List<SaleItem> saleItems = resolveSaleItems(request, order, type);
+        // 金额必须和勾选的商品明细对得上。原来完全信任前端传的 refundAmount，
+        // 3 件 300 元的订单只勾 1 件也能申请 300 元，全额退款全靠管理员肉眼把关。
+        if (!saleItems.isEmpty()) {
+            BigDecimal itemsAmount = BigDecimal.ZERO;
+            for (SaleItem item : saleItems) {
+                Map<String, Object> row = jdbc.queryForMap(
+                        "SELECT price, num FROM order_item WHERE id=?", item.orderItemId());
+                BigDecimal price = decimal(row.get("price"));
+                int num = row.get("num") == null ? item.quantity() : ((Number) row.get("num")).intValue();
+                int qty = Math.min(item.quantity(), num);
+                itemsAmount = itemsAmount.add(price.multiply(BigDecimal.valueOf(qty)));
+            }
+            if (refund.compareTo(itemsAmount) > 0) {
+                throw new BizException(400, "退款金额不能超过所选商品的实付金额");
+            }
+        }
         String afterSaleNo = generateAfterSaleNo();
-        String refundNo = "RF-" + afterSaleNo;
         try {
             jdbc.update("""
                     INSERT INTO after_sale
@@ -214,7 +246,7 @@ public class OrderLifecycleService {
                        description, images, return_shipping_company, return_tracking_no,
                        refund_amount, previous_order_status, status)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
-                    """, afterSaleNo, refundNo, request.getRequestId(), request.getOrderNo(),
+                    """, afterSaleNo, "RF-" + afterSaleNo, request.getRequestId(), request.getOrderNo(),
                     userId, type, request.getReason().trim(), request.getDescription(),
                     toJson(request.getImages()), trimToNull(request.getReturnShippingCompany()),
                     trimToNull(request.getReturnTrackingNo()), refund, status);
@@ -231,15 +263,10 @@ public class OrderLifecycleService {
                     """, afterSaleId, item.orderItemId(), item.productId(),
                     item.skuId(), item.quantity());
         }
-        int orderChanged = jdbc.update("""
-                UPDATE orders SET status=?, update_time=NOW()
-                WHERE order_no=? AND status=?
-                """, OrderStatusEnum.AFTER_SALE.getIndex(), request.getOrderNo(), status);
-        requireChanged(orderChanged, "订单状态已变化，请刷新后重试");
-        history(request.getOrderNo(), status, OrderStatusEnum.AFTER_SALE.getIndex(),
-                userId, "用户申请售后");
-        notification(userId, "售后申请已提交",
-                "售后单 " + afterSaleNo + " 正在等待管理员审核。");
+
+        changeOrderStatus(request.getOrderNo(), status, OrderStatusEnum.AFTER_SALE, "订单状态已变化，请刷新后重试");
+        history(request.getOrderNo(), status, OrderStatusEnum.AFTER_SALE.getIndex(), userId, "用户申请售后");
+        notifyUser(userId, "售后申请已提交", "售后单 " + afterSaleNo + " 正在等待管理员审核。");
         return afterSaleNo;
     }
 
@@ -249,9 +276,8 @@ public class OrderLifecycleService {
         if (blank(company) || blank(trackingNo)) {
             throw new BizException(400, "退货运单信息不完整");
         }
-        Map<String, Object> sale = oneForUpdate("""
-                SELECT * FROM after_sale WHERE after_sale_no=? AND user_id=?
-                """, afterSaleNo, userId);
+        Map<String, Object> sale = oneForUpdate(
+                "SELECT * FROM after_sale WHERE after_sale_no=? AND user_id=?", afterSaleNo, userId);
         int status = number(sale.get("status"));
         if (status == SALE_RETURN_RECEIVED || status == SALE_REFUNDED) {
             return;
@@ -259,16 +285,15 @@ public class OrderLifecycleService {
         if (status != SALE_RETURNING) {
             throw new BizException(409, "售后单当前状态不能提交退货运单");
         }
+        String tracking = trackingNo.trim();
         int changed = jdbc.update("""
                 UPDATE after_sale
                 SET return_shipping_company=?, return_tracking_no=?, update_time=NOW()
                 WHERE id=? AND status=?
-                """, company.trim(), trackingNo.trim(), sale.get("id"), SALE_RETURNING);
+                """, company.trim(), tracking, sale.get("id"), SALE_RETURNING);
         requireChanged(changed, "售后状态已变化，请刷新后重试");
-        jdbc.update("INSERT INTO logistics_event(order_no, description, location) VALUES (?, ?, ?)",
-                sale.get("order_no"), "买家已寄回，退货运单 " + trackingNo.trim(), "买家");
-        notification(userId, "退货运单已提交",
-                "售后单 " + afterSaleNo + " 等待商家确认退货入库。");
+        appendLogisticsEvent(sale.get("order_no"), "买家已寄回，退货运单 " + tracking, "买家");
+        notifyUser(userId, "退货运单已提交", "售后单 " + afterSaleNo + " 等待商家确认退货入库。");
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -294,18 +319,15 @@ public class OrderLifecycleService {
                 WHERE id=? AND status=?
                 """, SALE_RETURN_RECEIVED, sale.get("id"), SALE_RETURNING);
         requireChanged(saleChanged, "售后状态已变化，请刷新后重试");
-        int orderChanged = jdbc.update("""
-                UPDATE orders SET status=?, update_time=NOW()
-                WHERE order_no=? AND status=?
-                """, OrderStatusEnum.REFUNDING.getIndex(), sale.get("order_no"),
-                OrderStatusEnum.RETURNING.getIndex());
-        requireChanged(orderChanged, "订单状态已变化，不能确认退货入库");
-        history(String.valueOf(sale.get("order_no")), OrderStatusEnum.RETURNING.getIndex(),
-                OrderStatusEnum.REFUNDING.getIndex(), operatorId, "退货签收并入库");
-        jdbc.update("INSERT INTO logistics_event(order_no, description, location) VALUES (?, ?, ?)",
-                sale.get("order_no"), "商家已签收退货并完成入库", "仓库");
+
+        String orderNo = String.valueOf(sale.get("order_no"));
+        changeOrderStatus(orderNo, OrderStatusEnum.RETURNING.getIndex(), OrderStatusEnum.REFUNDING,
+                "订单状态已变化，不能确认退货入库");
+        history(orderNo, OrderStatusEnum.RETURNING.getIndex(), OrderStatusEnum.REFUNDING.getIndex(),
+                operatorId, "退货签收并入库");
+        appendLogisticsEvent(orderNo, "商家已签收退货并完成入库", "仓库");
         restoreInventory(sale);
-        notification(((Number) sale.get("user_id")).longValue(), "退货已入库",
+        notifyUser(((Number) sale.get("user_id")).longValue(), "退货已入库",
                 "售后单 " + afterSaleNo + " 已签收入库，退款处理中。");
     }
 
@@ -314,6 +336,7 @@ public class OrderLifecycleService {
         Map<String, Object> sale = oneForUpdate(
                 "SELECT * FROM after_sale WHERE after_sale_no=?", afterSaleNo);
         int status = number(sale.get("status"));
+        // 幂等：已通过 / 已在退货中 / 已退款，重复审核通过不再处理
         if (approved && (status == SALE_APPROVED || status == SALE_RETURNING
                 || status == SALE_RETURN_RECEIVED || status == SALE_REFUNDED)) {
             return;
@@ -324,49 +347,41 @@ public class OrderLifecycleService {
         if (status != SALE_PENDING) {
             throw new BizException(409, "售后单状态不允许审核");
         }
+
         String orderNo = String.valueOf(sale.get("order_no"));
         int previousOrderStatus = number(sale.get("previous_order_status"));
         long userId = ((Number) sale.get("user_id")).longValue();
+
         if (approved) {
             boolean returnFlow = "RETURN".equals(String.valueOf(sale.get("type")));
             int saleNext = returnFlow ? SALE_RETURNING : SALE_APPROVED;
-            OrderStatusEnum orderNext = returnFlow
-                    ? OrderStatusEnum.RETURNING : OrderStatusEnum.REFUNDING;
-            int saleChanged = jdbc.update("""
+            OrderStatusEnum orderNext = returnFlow ? OrderStatusEnum.RETURNING : OrderStatusEnum.REFUNDING;
+            requireChanged(jdbc.update("""
                     UPDATE after_sale SET status=?, audit_time=NOW(), update_time=NOW()
                     WHERE id=? AND status=0
-                    """, saleNext, sale.get("id"));
-            requireChanged(saleChanged, "售后单已由其他请求处理");
-            int orderChanged = jdbc.update("""
-                    UPDATE orders SET status=?, update_time=NOW()
-                    WHERE order_no=? AND status=?
-                    """, orderNext.getIndex(), orderNo, OrderStatusEnum.AFTER_SALE.getIndex());
-            requireChanged(orderChanged, "订单状态已变化，不能审核售后");
+                    """, saleNext, sale.get("id")), "售后单已由其他请求处理");
+            changeOrderStatus(orderNo, OrderStatusEnum.AFTER_SALE.getIndex(), orderNext, "订单状态已变化，不能审核售后");
             history(orderNo, OrderStatusEnum.AFTER_SALE.getIndex(), orderNext.getIndex(),
                     operatorId, returnFlow ? "售后退货审核通过" : "售后仅退款审核通过");
-            notification(userId, "售后审核通过", returnFlow
+            notifyUser(userId, "售后审核通过", returnFlow
                     ? "售后单 " + afterSaleNo + " 已通过，请填写退货运单。"
                     : "售后单 " + afterSaleNo + " 已通过，正在处理退款。");
             return;
         }
+
         if (blank(reason)) {
             throw new BizException(400, "拒绝售后时必须填写原因");
         }
-        int saleChanged = jdbc.update("""
+        requireChanged(jdbc.update("""
                 UPDATE after_sale
                 SET status=?, reject_reason=?, audit_time=NOW(), update_time=NOW()
                 WHERE id=? AND status=0
-                """, SALE_REJECTED, reason.trim(), sale.get("id"));
-        requireChanged(saleChanged, "售后单已由其他请求处理");
-        int orderChanged = jdbc.update("""
-                UPDATE orders SET status=?, update_time=NOW()
-                WHERE order_no=? AND status=?
-                """, previousOrderStatus, orderNo, OrderStatusEnum.AFTER_SALE.getIndex());
-        requireChanged(orderChanged, "订单状态已变化，不能拒绝售后");
+                """, SALE_REJECTED, reason.trim(), sale.get("id")), "售后单已由其他请求处理");
+        changeOrderStatus(orderNo, OrderStatusEnum.AFTER_SALE.getIndex(), previousOrderStatus,
+                "订单状态已变化，不能拒绝售后");
         history(orderNo, OrderStatusEnum.AFTER_SALE.getIndex(), previousOrderStatus,
                 operatorId, "售后审核拒绝: " + reason.trim());
-        notification(userId, "售后申请未通过",
-                "售后单 " + afterSaleNo + " 未通过审核：" + reason.trim());
+        notifyUser(userId, "售后申请未通过", "售后单 " + afterSaleNo + " 未通过审核：" + reason.trim());
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -383,9 +398,9 @@ public class OrderLifecycleService {
             throw new BizException(409, returnFlow
                     ? "退货尚未签收入库，不能退款" : "售后单尚未审核通过");
         }
+
         String orderNo = String.valueOf(sale.get("order_no"));
-        Map<String, Object> order = oneForUpdate(
-                "SELECT * FROM orders WHERE order_no=?", orderNo);
+        Map<String, Object> order = oneForUpdate("SELECT * FROM orders WHERE order_no=?", orderNo);
         if (blank((String) order.get("pay_no"))) {
             throw new BizException(409, "订单缺少支付单号，无法退款");
         }
@@ -400,26 +415,25 @@ public class OrderLifecycleService {
         BigDecimal refundedAmount = decimal(refund.get("refundedAmount"));
         boolean fullyRefunded = Boolean.TRUE.equals(refund.get("fullyRefunded"));
 
-        int saleChanged = jdbc.update("""
+        requireChanged(jdbc.update("""
                 UPDATE after_sale SET status=?, refund_time=NOW(), update_time=NOW()
                 WHERE id=? AND status=?
-                """, SALE_REFUNDED, sale.get("id"), expectedSaleStatus);
-        requireChanged(saleChanged, "售后单已由其他请求处理");
+                """, SALE_REFUNDED, sale.get("id"), expectedSaleStatus), "售后单已由其他请求处理");
+
         OrderStatusEnum nextStatus = fullyRefunded
                 ? OrderStatusEnum.REFUNDED : OrderStatusEnum.PARTIALLY_REFUNDED;
-        int orderChanged = jdbc.update("""
+        requireChanged(jdbc.update("""
                 UPDATE orders
                 SET status=?, refunded_amount=?, refunded_time=NOW(), update_time=NOW()
                 WHERE order_no=? AND status=?
                 """, nextStatus.getIndex(), refundedAmount, orderNo,
-                OrderStatusEnum.REFUNDING.getIndex());
-        requireChanged(orderChanged, "订单状态已变化，不能完成退款");
+                OrderStatusEnum.REFUNDING.getIndex()), "订单状态已变化，不能完成退款");
         history(orderNo, OrderStatusEnum.REFUNDING.getIndex(), nextStatus.getIndex(),
                 operatorId, fullyRefunded ? "全额退款完成" : "部分退款完成");
         if (fullyRefunded) {
             restoreFullRefundBenefits(order);
         }
-        notification(((Number) sale.get("user_id")).longValue(),
+        notifyUser(((Number) sale.get("user_id")).longValue(),
                 fullyRefunded ? "退款已完成" : "部分退款已完成",
                 "售后单 " + afterSaleNo + " 的退款已处理完成，累计退款 "
                         + refundedAmount.toPlainString() + " 元。");
@@ -488,19 +502,7 @@ public class OrderLifecycleService {
             String action = String.valueOf(task.get("action"));
             String orderNo = String.valueOf(task.get("order_no"));
             try {
-                switch (action) {
-                    case "USE" -> checkResult(couponFeignService.use(orderNo));
-                    case "RELEASE" -> checkResult(couponFeignService.release(orderNo));
-                    case "COUPON_RESTORE" -> checkResult(couponFeignService.restore(orderNo));
-                    case "SEC_RELEASE" -> checkResult(seckillFeignService.releaseOrder(orderNo));
-                    case "STOCK_RESTORE" -> retryStockRestore(task);
-                    case "CART_CLEAN" -> retryCartClean(task);
-                    case "LATE_REFUND" -> retryLateRefund(task);
-                    case "POINTS_REFUND" -> retryPointsRefund(task);
-                    case "POINTS_AWARD" -> retryPointsAward(task);
-                    case "POINTS_REVERSE_AWARD" -> retryReverseAward(task);
-                    default -> throw new IllegalStateException("未知补偿动作 " + action);
-                }
+                retryOne(task, action);
                 jdbc.update("UPDATE order_compensation_task SET status=2, last_error=NULL WHERE id=?",
                         task.get("id"));
                 completed++;
@@ -513,11 +515,28 @@ public class OrderLifecycleService {
                         WHERE id=?
                         """, retry, retry >= 5 ? 4 : 0, Math.min(60, retry * 2),
                         StrUtil.maxLength(e.getMessage(), 1000), task.get("id"));
-                log.warn("订单补偿重试失败 orderNo={}, action={}, retry={}",
-                        orderNo, action, retry);
+                log.warn("订单补偿重试失败 orderNo={}, action={}, retry={}", orderNo, action, retry);
             }
         }
         return completed;
+    }
+
+    /** 按补偿动作分发一次重试，便于主循环只保留重试计数与状态更新的逻辑。 */
+    private void retryOne(Map<String, Object> task, String action) {
+        String orderNo = String.valueOf(task.get("order_no"));
+        switch (action) {
+            case "USE" -> checkResult(couponFeignService.use(orderNo));
+            case "RELEASE" -> checkResult(couponFeignService.release(orderNo));
+            case "COUPON_RESTORE" -> checkResult(couponFeignService.restore(orderNo));
+            case "SEC_RELEASE" -> checkResult(seckillFeignService.releaseOrder(orderNo));
+            case "STOCK_RESTORE" -> retryStockRestore(task);
+            case "CART_CLEAN" -> retryCartClean(task);
+            case "LATE_REFUND" -> retryLateRefund(task);
+            case "POINTS_REFUND" -> retryPointsRefund(task);
+            case "POINTS_AWARD" -> retryPointsAward(task);
+            case "POINTS_REVERSE_AWARD" -> retryReverseAward(task);
+            default -> throw new IllegalStateException("未知补偿动作 " + action);
+        }
     }
 
     private void retryStockRestore(Map<String, Object> task) {
@@ -527,31 +546,28 @@ public class OrderLifecycleService {
                 ((Number) task.get("quantity")).intValue(),
                 String.valueOf(task.get("reference"))));
         String reference = String.valueOf(task.get("reference"));
-        if (reference.startsWith("after-sale-return:")) {
-            List<Map<String, Object>> items = jdbc.queryForList("""
-                    SELECT asi.id, asi.after_sale_id
-                    FROM after_sale_item asi JOIN after_sale a ON a.id=asi.after_sale_id
-                    WHERE CONCAT('after-sale-return:', a.after_sale_no, ':', asi.sku_id)=?
-                    """, reference);
-            for (Map<String, Object> item : items) {
-                jdbc.update("UPDATE after_sale_item SET inventory_restocked=1 WHERE id=?",
-                        item.get("id"));
-                Integer remaining = jdbc.queryForObject("""
-                        SELECT COUNT(*) FROM after_sale_item
-                        WHERE after_sale_id=? AND inventory_restocked=0
-                        """, Integer.class, item.get("after_sale_id"));
-                if (remaining != null && remaining == 0) {
-                    jdbc.update("""
-                            UPDATE after_sale SET inventory_restocked=1 WHERE id=?
-                            """, item.get("after_sale_id"));
-                }
+        if (!reference.startsWith("after-sale-return:")) {
+            return;
+        }
+        List<Map<String, Object>> items = jdbc.queryForList("""
+                SELECT asi.id, asi.after_sale_id
+                FROM after_sale_item asi JOIN after_sale a ON a.id=asi.after_sale_id
+                WHERE CONCAT('after-sale-return:', a.after_sale_no, ':', asi.sku_id)=?
+                """, reference);
+        for (Map<String, Object> item : items) {
+            jdbc.update("UPDATE after_sale_item SET inventory_restocked=1 WHERE id=?", item.get("id"));
+            Integer remaining = jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM after_sale_item
+                    WHERE after_sale_id=? AND inventory_restocked=0
+                    """, Integer.class, item.get("after_sale_id"));
+            if (remaining != null && remaining == 0) {
+                jdbc.update("UPDATE after_sale SET inventory_restocked=1 WHERE id=?", item.get("after_sale_id"));
             }
         }
     }
 
     private void retryCartClean(Map<String, Object> task) {
-        String orderNo = String.valueOf(task.get("order_no"));
-        Map<String, Object> order = order(orderNo);
+        Map<String, Object> order = order(String.valueOf(task.get("order_no")));
         checkResult(productFeignService.removePurchasedCart(
                 ((Number) order.get("user_id")).longValue(),
                 ((Number) task.get("product_id")).longValue(),
@@ -567,17 +583,18 @@ public class OrderLifecycleService {
 
     private void retryPointsRefund(Map<String, Object> task) {
         Map<String, Object> order = order(String.valueOf(task.get("order_no")));
-        if (order.get("points_used") == null || number(order.get("points_used")) <= 0) {
+        int pointsUsed = order.get("points_used") == null ? 0 : number(order.get("points_used"));
+        if (pointsUsed <= 0) {
             return;
         }
         checkResult(userFeignService.changePoints(new PointsChangeDto(
-                ((Number) order.get("user_id")).longValue(), number(order.get("points_used")),
+                ((Number) order.get("user_id")).longValue(), pointsUsed,
                 "ORDER_REFUND", String.valueOf(task.get("reference")), "补偿返还抵扣积分")));
     }
 
     private void retryPointsAward(Map<String, Object> task) {
         Map<String, Object> order = order(String.valueOf(task.get("order_no")));
-        int points = decimal(order.get("pay_amount")).setScale(0, RoundingMode.DOWN).intValue();
+        int points = awardPointsOf(order);
         if (points > 0) {
             checkResult(userFeignService.changePoints(new PointsChangeDto(
                     ((Number) order.get("user_id")).longValue(), points,
@@ -587,13 +604,18 @@ public class OrderLifecycleService {
 
     private void retryReverseAward(Map<String, Object> task) {
         Map<String, Object> order = order(String.valueOf(task.get("order_no")));
-        int points = decimal(order.get("pay_amount")).setScale(0, RoundingMode.DOWN).intValue();
+        int points = awardPointsOf(order);
         if (points > 0) {
             checkResult(userFeignService.changePoints(new PointsChangeDto(
                     ((Number) order.get("user_id")).longValue(), points,
                     "ORDER_REVERSE_AWARD", String.valueOf(order.get("order_no")),
                     "全额退款冲正下单奖励")));
         }
+    }
+
+    /** 下单奖励积分 = 实付金额向下取整。 */
+    private int awardPointsOf(Map<String, Object> order) {
+        return decimal(order.get("pay_amount")).setScale(0, RoundingMode.DOWN).intValue();
     }
 
     private List<SaleItem> resolveSaleItems(AfterSaleRequest request,
@@ -604,23 +626,21 @@ public class OrderLifecycleService {
                 """, order.get("id"))) {
             orderItems.put(((Number) row.get("id")).longValue(), row);
         }
+
         List<AfterSaleItemRequest> requested = request.getItems();
         if (requested == null || requested.isEmpty()) {
-            if (type.equals("REFUND")
+            // 未发货的整单仅退款：默认退全部商品
+            if ("REFUND".equals(type)
                     && number(order.get("status")) == OrderStatusEnum.PAID.getIndex()
                     && decimal(request.getRefundAmount()).compareTo(decimal(order.get("pay_amount"))) == 0) {
-                return orderItems.values().stream()
-                        .map(row -> new SaleItem(((Number) row.get("id")).longValue(),
-                                ((Number) row.get("product_id")).longValue(),
-                                ((Number) row.get("sku_id")).longValue(),
-                                number(row.get("num"))))
-                        .toList();
+                return orderItems.values().stream().map(this::toSaleItem).toList();
             }
-            if (type.equals("RETURN")) {
+            if ("RETURN".equals(type)) {
                 throw new BizException(400, "退货退款必须选择退货商品和数量");
             }
             return List.of();
         }
+
         List<SaleItem> result = new ArrayList<>();
         for (AfterSaleItemRequest item : requested) {
             if (item == null || item.getOrderItemId() == null || item.getQuantity() == null
@@ -646,19 +666,24 @@ public class OrderLifecycleService {
         return result;
     }
 
+    private SaleItem toSaleItem(Map<String, Object> row) {
+        return new SaleItem(((Number) row.get("id")).longValue(),
+                ((Number) row.get("product_id")).longValue(),
+                ((Number) row.get("sku_id")).longValue(),
+                number(row.get("num")));
+    }
+
     private void restoreInventoryIfNeeded(Map<String, Object> sale) {
         if (number(sale.get("inventory_restocked")) == 1) {
             return;
         }
         boolean returnFlow = "RETURN".equals(String.valueOf(sale.get("type")));
-        int previousStatus = number(sale.get("previous_order_status"));
-        boolean unshippedRefund = !returnFlow
-                && previousStatus == OrderStatusEnum.PAID.getIndex();
         if (returnFlow) {
             if (number(sale.get("status")) != SALE_RETURN_RECEIVED) {
                 return;
             }
-        } else if (!unshippedRefund) {
+        } else if (number(sale.get("previous_order_status")) != OrderStatusEnum.PAID.getIndex()) {
+            // 仅退款只有“未发货”场景需要回补库存
             return;
         }
         restoreInventory(sale);
@@ -675,15 +700,13 @@ public class OrderLifecycleService {
         }
         boolean allRestored = true;
         for (Map<String, Object> item : items) {
-            String operationKey = "after-sale-return:" + sale.get("after_sale_no")
-                    + ":" + item.get("sku_id");
+            String operationKey = "after-sale-return:" + sale.get("after_sale_no") + ":" + item.get("sku_id");
             try {
                 checkResult(productFeignService.rollbackStock(
                         ((Number) item.get("product_id")).longValue(),
                         ((Number) item.get("sku_id")).longValue(),
                         ((Number) item.get("quantity")).intValue(), operationKey));
-                jdbc.update("UPDATE after_sale_item SET inventory_restocked=1 WHERE id=?",
-                        item.get("id"));
+                jdbc.update("UPDATE after_sale_item SET inventory_restocked=1 WHERE id=?", item.get("id"));
                 log.info("售后退货库存回补成功 orderNo={}, afterSaleNo={}, skuId={}",
                         sale.get("order_no"), sale.get("after_sale_no"), item.get("sku_id"));
             } catch (Exception e) {
@@ -705,6 +728,8 @@ public class OrderLifecycleService {
 
     private void restoreFullRefundBenefits(Map<String, Object> order) {
         String orderNo = String.valueOf(order.get("order_no"));
+        Long userId = ((Number) order.get("user_id")).longValue();
+
         if (order.get("coupon_record_id") != null) {
             try {
                 checkResult(couponFeignService.restore(orderNo));
@@ -713,10 +738,10 @@ public class OrderLifecycleService {
                         "COUPON_RESTORE", null, null, null, orderNo, null, e.getMessage());
             }
         }
+
         int pointsUsed = order.get("points_used") == null ? 0 : number(order.get("points_used"));
-        Long userId = ((Number) order.get("user_id")).longValue();
-        String pointsRef = "order-full-refund:" + orderNo;
         if (pointsUsed > 0) {
+            String pointsRef = "order-full-refund:" + orderNo;
             try {
                 checkResult(userFeignService.changePoints(new PointsChangeDto(
                         userId, pointsUsed, "ORDER_REFUND", pointsRef, "全额退款返还抵扣积分")));
@@ -725,17 +750,26 @@ public class OrderLifecycleService {
                         "POINTS_REFUND", null, null, null, pointsRef, null, e.getMessage());
             }
         }
-        int awarded = decimal(order.get("pay_amount")).setScale(0, RoundingMode.DOWN).intValue();
+
+        int awarded = awardPointsOf(order);
         if (awarded > 0) {
             try {
                 checkResult(userFeignService.changePoints(new PointsChangeDto(
-                        userId, awarded, "ORDER_REVERSE_AWARD", orderNo,
-                        "全额退款冲正下单奖励")));
+                        userId, awarded, "ORDER_REVERSE_AWARD", orderNo, "全额退款冲正下单奖励")));
             } catch (Exception e) {
                 compensationService.record(orderNo, "points-reverse:" + orderNo,
                         "POINTS_REVERSE_AWARD", null, null, null, orderNo, null, e.getMessage());
             }
         }
+    }
+
+    /** 已占用退款额度的售后金额合计（审核通过 / 已退款 / 退货中 / 已入库）。 */
+    private BigDecimal allocatedRefundAmount(String orderNo) {
+        BigDecimal reserved = jdbc.queryForObject("""
+                SELECT COALESCE(SUM(refund_amount),0) FROM after_sale
+                WHERE order_no=? AND status IN (1,3,4,5)
+                """, BigDecimal.class, orderNo);
+        return reserved == null ? BigDecimal.ZERO : reserved;
     }
 
     private Map<String, Object> order(String orderNo) {
@@ -769,6 +803,20 @@ public class OrderLifecycleService {
         OrderStateMachine.requireTransition(from, to);
     }
 
+    /** 以“当前状态=期望状态”为条件更新订单状态，更新不到即视为并发冲突。 */
+    private void changeOrderStatus(String orderNo, int expected, OrderStatusEnum next, String message) {
+        changeOrderStatus(orderNo, expected, next.getIndex(), message);
+    }
+
+    /** 目标状态来自数据库（如售后单回滚到的原订单状态）时使用整型重载。 */
+    private void changeOrderStatus(String orderNo, int expected, int next, String message) {
+        int changed = jdbc.update("""
+                UPDATE orders SET status=?, update_time=NOW()
+                WHERE order_no=? AND status=?
+                """, next, orderNo, expected);
+        requireChanged(changed, message);
+    }
+
     private void requireChanged(int changed, String message) {
         if (changed != 1) {
             throw new BizException(409, message);
@@ -788,8 +836,7 @@ public class OrderLifecycleService {
         if (data == null || data.getData() == null) {
             throw new IllegalStateException("远程服务返回数据为空");
         }
-        return com.alibaba.fastjson2.JSON.parseObject(
-                com.alibaba.fastjson2.JSON.toJSONString(data.getData()), Map.class);
+        return JSON.parseObject(JSON.toJSONString(data.getData()), Map.class);
     }
 
     private void history(String orderNo, int from, int to, Long operatorId, String reason) {
@@ -799,7 +846,12 @@ public class OrderLifecycleService {
                 """, orderNo, from, to, operatorId, reason);
     }
 
-    private void notification(Long userId, String title, String content) {
+    private void appendLogisticsEvent(Object orderNo, String description, String location) {
+        jdbc.update("INSERT INTO logistics_event(order_no, description, location) VALUES (?, ?, ?)",
+                orderNo, description, location);
+    }
+
+    private void notifyUser(Long userId, String title, String content) {
         jdbc.update("INSERT INTO user_notification(user_id, title, content) VALUES (?, ?, ?)",
                 userId, title, content);
     }
@@ -822,12 +874,7 @@ public class OrderLifecycleService {
     }
 
     private String statusName(int status) {
-        for (OrderStatusEnum value : OrderStatusEnum.values()) {
-            if (value.getIndex() == status) {
-                return value.getName();
-            }
-        }
-        return "未知";
+        return STATUS_NAMES.getOrDefault(status, "未知");
     }
 
     private int number(Object value) {
@@ -852,7 +899,7 @@ public class OrderLifecycleService {
         if (values == null || values.isEmpty()) {
             return "[]";
         }
-        return com.alibaba.fastjson2.JSON.toJSONString(values.stream()
+        return JSON.toJSONString(values.stream()
                 .filter(value -> value != null && !value.isBlank()).limit(6).toList());
     }
 

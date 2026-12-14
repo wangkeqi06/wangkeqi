@@ -4,7 +4,6 @@ import com.qilin.common.utils.JsonData;
 import com.qilin.common.constants.BizCodeEnum;
 import com.qilin.common.exception.BizException;
 import com.qilin.product.service.CartService;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,11 +24,14 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("api/product/v1/cart")
 public class CartController {
 
-    @Autowired
-    private CartService cartService;
+    private final CartService cartService;
+    private final String internalToken;
 
-    @Value("${qilin.internal.token}")
-    private String internalToken;
+    public CartController(CartService cartService,
+                          @Value("${qilin.internal.token}") String internalToken) {
+        this.cartService = cartService;
+        this.internalToken = internalToken;
+    }
 
     /**
      * 加入购物车

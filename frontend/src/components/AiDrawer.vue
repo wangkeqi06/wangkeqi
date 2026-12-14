@@ -100,7 +100,19 @@ async function send() {
         productId: ui.aiProductId
       })
     })
-    if (!response.ok || !response.body) throw new Error('AI 流式连接失败')
+    // 先看是不是 SSE。后端预检失败（参数非法/限流/会话不存在）会返回 JSON 错误体，
+    // 如果只判 response.ok，就会把一个错误当成正常流去解析，最后什么都不显示。
+    const contentType = response.headers.get('content-type') || ''
+    if (!response.ok || !response.body || !contentType.includes('text/event-stream')) {
+      let message = 'AI 流式连接失败'
+      try {
+        const body = await response.json()
+        message = body?.msg || body?.message || message
+      } catch {
+        // 不是 JSON，保留默认文案
+      }
+      throw new Error(message)
+    }
     const reader = response.body.getReader()
     const decoder = new TextDecoder()
     let buffer = ''

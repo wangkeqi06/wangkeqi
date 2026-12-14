@@ -5,6 +5,7 @@
                  factoryName="Spring Boot">
     <module name="seckill" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.seckill.SeckillApp" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <extension name="coverage">
       <pattern>
         <option name="PATTERN" value="com.qilin.seckill.*" />

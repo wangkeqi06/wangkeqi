@@ -7,8 +7,10 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Locale;
 
 /**
  * 所有 /internal/ 接口的统一入口校验。
@@ -32,7 +34,41 @@ public class InternalTokenFilter extends OncePerRequestFilter {
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        return !request.getRequestURI().contains("/internal/");
+        return !isInternalPath(request);
+    }
+
+    /**
+     * 判断是不是内部接口。
+     *
+     * 这里千万不能用 {@code getRequestURI().contains("/internal/")} 直接比：
+     * Tomcat 的 {@code getRequestURI()} 保留百分号编码，而 Spring MVC 是按**解码后**的路径
+     * 去匹配 controller 的。于是 {@code /api/order/v1/%69nternal/ai/orders} 会先通过这段
+     * "不是内部接口"的判断跳过令牌校验，再被 MVC 当成 {@code /internal/} 正常执行——
+     * 内部接口等于完全裸奔。
+     *
+     * 修法：先把路径反复解码（最多 3 层，防双重编码），再判断。解不出来的一律当成内部接口，
+     * 宁可误拦也不能放过。
+     */
+    private boolean isInternalPath(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        if (path == null) {
+            return false;
+        }
+        for (int i = 0; i < 3; i++) {
+            String next;
+            try {
+                next = URLDecoder.decode(path, StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                // 非法转义（如 %、%zz）：无法归一化，按内部接口处理，强制要求令牌
+                return true;
+            }
+            if (next.equals(path)) {
+                break;
+            }
+            path = next;
+        }
+        String normalized = path.replace('\\', '/').toLowerCase(Locale.ROOT);
+        return normalized.contains("/internal/") || normalized.endsWith("/internal");
     }
 
     @Override

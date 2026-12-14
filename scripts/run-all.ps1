@@ -39,6 +39,16 @@ $services = @(
   @{ n = 'ai';      p = 9005 }
 )
 
+# 先停掉占用端口的旧进程：一是保证重复执行不会启动两份，
+# 二是 Windows 上运行中的 jar 被占用，repackage 会因无法重命名而构建失败，
+# 所以必须在 -Build 之前就停。
+foreach ($s in $services + @(@{ n = 'gateway'; p = 8080 })) {
+  Get-NetTCPConnection -LocalPort $s.p -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -ExpandProperty OwningProcess -Unique |
+    ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
+}
+Start-Sleep -Seconds 2
+
 if ($Build) {
   Write-Host '=== 构建后端 ==='
   Push-Location $repo
@@ -54,14 +64,6 @@ if ($Build) {
     Pop-Location
   }
 }
-
-# 先停掉占用端口的旧进程，保证重复执行不会启动两份
-foreach ($s in $services + @(@{ n = 'gateway'; p = 8080 })) {
-  Get-NetTCPConnection -LocalPort $s.p -State Listen -ErrorAction SilentlyContinue |
-    Select-Object -ExpandProperty OwningProcess -Unique |
-    ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
-}
-Start-Sleep -Seconds 2
 
 foreach ($s in $services) {
   $jar = Join-Path $repo "$($s.n)\target\$($s.n)-0.0.1-SNAPSHOT.jar"

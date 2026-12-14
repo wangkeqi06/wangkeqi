@@ -5,6 +5,7 @@
                  factoryName="Spring Boot">
     <module name="coupon" />
     <option name="SPRING_BOOT_MAIN_CLASS" value="com.qilin.coupon.CouponApp" />
+    <option name="WORKING_DIRECTORY" value="$PROJECT_DIR$" />
     <extension name="coverage">
       <pattern>
         <option name="PATTERN" value="com.qilin.coupon.*" />

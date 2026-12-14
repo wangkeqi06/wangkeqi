@@ -20,6 +20,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 @Slf4j
 @Service
@@ -29,6 +30,9 @@ public class VerificationCodeService {
     private static final int COOLDOWN_SECONDS = 60;
     private static final int MAX_ATTEMPTS = 5;
     private static final SecureRandom RANDOM = new SecureRandom();
+
+    /** 允许的验证码场景 */
+    private static final Set<String> SCENES = Set.of("REGISTER", "RESET_PASSWORD", "BIND_EMAIL", "CHANGE_EMAIL");
 
     private final StringRedisTemplate redis;
     private final ObjectProvider<JavaMailSender> mailSenderProvider;
@@ -46,8 +50,8 @@ public class VerificationCodeService {
         String mail = normalizeMail(rawMail);
         String scene = normalizeScene(rawScene);
         String mailKey = shortHash(mail);
-        String cooldownKey = "qilinmall:auth:cooldown:" + scene + ":" + mailKey;
-        Boolean accepted = redis.opsForValue().setIfAbsent(cooldownKey, "1", Duration.ofSeconds(COOLDOWN_SECONDS));
+        Boolean accepted = redis.opsForValue().setIfAbsent(
+                cooldownKey(scene, mailKey), "1", Duration.ofSeconds(COOLDOWN_SECONDS));
         if (!Boolean.TRUE.equals(accepted)) {
             throw new BizException(429, "验证码发送过于频繁，请稍后再试");
         }
@@ -99,7 +103,7 @@ public class VerificationCodeService {
         }
         redis.delete(codeKey(scene, mailKey));
         redis.delete(attemptKey);
-        redis.delete("qilinmall:auth:cooldown:" + scene + ":" + mailKey);
+        redis.delete(cooldownKey(scene, mailKey));
     }
 
     private void sendRealMail(String mail, String scene, String code) {
@@ -136,6 +140,10 @@ public class VerificationCodeService {
         return "qilinmall:auth:attempt:" + scene + ":" + mailKey;
     }
 
+    private String cooldownKey(String scene, String mailKey) {
+        return "qilinmall:auth:cooldown:" + scene + ":" + mailKey;
+    }
+
     private String hashCode(String scene, String mailKey, String code) {
         return DigestUtils.md5DigestAsHex((scene + ":" + mailKey + ":" + code).getBytes(StandardCharsets.UTF_8));
     }
@@ -157,8 +165,7 @@ public class VerificationCodeService {
 
     private String normalizeScene(String scene) {
         String value = scene == null ? "REGISTER" : scene.trim().toUpperCase(Locale.ROOT);
-        if (!value.equals("REGISTER") && !value.equals("RESET_PASSWORD")
-                && !value.equals("BIND_EMAIL") && !value.equals("CHANGE_EMAIL")) {
+        if (!SCENES.contains(value)) {
             throw new BizException(400, "不支持的验证码场景");
         }
         return value;

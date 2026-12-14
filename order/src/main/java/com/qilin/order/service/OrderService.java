@@ -40,7 +40,7 @@ public interface OrderService extends IService<Order> {
     Map<String, Object> pay(String orderNo, String channel);
 
     /**
-     * 支付回调（由支付中心服务端调用，需要验签 + 对金额 + 幂等）
+     * 支付回调（由支付中心服务端调用，需要验签 + 核对金额 + 防重复回调）
      */
     boolean payNotify(Map<String, String> params);
 

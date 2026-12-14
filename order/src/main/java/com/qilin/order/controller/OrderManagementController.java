@@ -51,15 +51,16 @@ public class OrderManagementController {
 
         Integer total = jdbcTemplate.queryForObject(
                 "SELECT COUNT(*) FROM orders o" + where, Integer.class, args.toArray());
-        args.add(size);
-        args.add((current - 1) * size);
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add(size);
+        pageArgs.add((current - 1) * size);
         List<Map<String, Object>> records = jdbcTemplate.queryForList("""
                 SELECT o.id, o.order_no, o.user_id, o.user_name, o.receiver_name,
                        o.receiver_phone, o.receiver_address, o.pay_amount,
                        o.refunded_amount, o.status, o.pay_no, o.create_time, o.pay_time,
                        o.shipping_company, o.tracking_no, o.shipped_time
                 FROM orders o
-                """ + where + " ORDER BY o.create_time DESC LIMIT ? OFFSET ?", args.toArray());
+                """ + where + " ORDER BY o.create_time DESC LIMIT ? OFFSET ?", pageArgs.toArray());
 
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("records", records);
@@ -79,8 +80,11 @@ public class OrderManagementController {
         data.put("revenue", decimal(
                 "SELECT COALESCE(SUM(pay_amount-refunded_amount),0) FROM orders "
                         + "WHERE status IN (1,3,4,5,6,7,9)"));
+        // 原来写 DATE(create_time)=CURRENT_DATE：函数包住列，索引直接失效，统计一次就是全表扫描。
+        // 改成左闭右开的范围条件，能走 create_time 索引。
         data.put("todayOrders", count(
-                "SELECT COUNT(*) FROM orders WHERE DATE(create_time)=CURRENT_DATE"));
+                "SELECT COUNT(*) FROM orders WHERE create_time >= CURRENT_DATE "
+                        + "AND create_time < CURRENT_DATE + INTERVAL 1 DAY"));
         return JsonData.ok(data);
     }
 

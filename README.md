@@ -7,7 +7,7 @@
 ## 1. 项目目标
 
 - 实现游客浏览、注册登录、购物车、下单、支付、发货、收货、评价、售后和退款闭环。
-- 使用订单状态机、条件更新、幂等键和补偿任务保证交易数据一致性。
+- 使用订单状态机、条件更新、防重键和补偿任务保证交易数据一致性。
 - 实现 Redis Lua 秒杀、按用户限购和 RabbitMQ 异步建单。
 - 接入支付宝 Page Pay、验签、主动查单、退款账本和对账。
 - 实现最小会员积分体系、基础角色权限和管理后台。
@@ -75,6 +75,9 @@ Gateway 是浏览器唯一业务入口。所有外部 `/internal/` 请求都会�
 | Spring Cloud OpenFeign | 服务间 HTTP 调用 |
 | Spring Cloud LoadBalancer | 服务实例负载均衡 |
 | Spring Cloud Alibaba Nacos Client | 可选服务发现 |
+| Sentinel | 网关路由级限流与统一降级响应（默认宽松阈值，可接 Dashboard） |
+| Seata AT | 下单链路分布式事务，默认开启；可关闭后回退为补偿 + 防重复方案 |
+| Elasticsearch 7.17 + IK | 商品关键词分词检索，ES 异常时自动降级 MySQL |
 | MyBatis-Plus 3.5.5 | ORM、分页、条件更新和基础 CRUD |
 | MySQL 8.x | 每个服务独立业务数据库 |
 | Flyway | 数据库版本迁移 |
@@ -113,8 +116,11 @@ Gateway 是浏览器唯一业务入口。所有外部 `/internal/` 请求都会�
 | Redis | `192.168.160.128:6379` | 购物车、缓存、验证码、登录锁定、秒杀、限流 |
 | RabbitMQ | `192.168.160.128:5672` | 秒杀异步建单消息 |
 | MinIO | `http://192.168.160.128:9000` | 商品图片和头像对象存储 |
-| Nacos | `192.168.160.128:8848` | 可选服务发现，默认关闭 |
-| Ollama | `http://192.168.160.1:11434` | 本地大模型推理 |
+| Nacos | `192.168.160.128:8848` | 服务注册发现，默认开启 |
+| Elasticsearch | `192.168.160.128:9200` | 商品搜索（7.17.24，需安装 IK 分词器），默认开启；未就绪时自动降级 MySQL |
+| Seata Server | `192.168.160.128:8091` | AT 事务协调器，默认开启；客户端默认 file 直连，可通过环境变量切回 Nacos |
+| Sentinel Dashboard | `192.168.160.128:8858` | 可选限流控制台，不启动也能用代码默认规则 |
+| Ollama | `http://127.0.0.1:11434` | 本机大模型推理；后端部署在虚拟机时改用 Windows 宿主机 IP（如 `192.168.160.1:11434`） |
 | QQ SMTP | `smtp.qq.com:465` | 注册、找回密码和邮箱绑定验证码 |
 | 支付宝沙箱 | `openapi-sandbox.dl.alipaydev.com` | 网页支付和退款 |
 
@@ -209,7 +215,7 @@ Gateway 是浏览器唯一业务入口。所有外部 `/internal/` 请求都会�
 - 累计退款等于实付金额后订单进入 7；
 - 未发货仅退款自动回补库存；
 - 退货退款必须签收入库后再回补库存；
-- 库存扣减和回补使用 `stock_operation` 幂等键；
+- 库存扣减和回补使用 `stock_operation` 防重键；
 - 已购买购物车项在订单事务提交后删除；
 - 远程调用失败写入 `order_compensation_task` 并由定时任务重试；
 - 取消后迟到支付会自动原路退款；
@@ -392,7 +398,7 @@ config/
 | `ProductQuery.java` | 商品搜索筛选 |
 | `ReviewCreateRequest.java` | 评价入参 |
 | `OrderFeignService.java` | 评价前查询订单资格 |
-| `ProductService.java` / `ProductServiceImpl.java` | 商品、SKU、库存幂等和缓存 |
+| `ProductService.java` / `ProductServiceImpl.java` | 商品、SKU、库存防重和缓存 |
 | `ProductCategoryService.java` / `ProductCategoryServiceImpl.java` | 分类业务 |
 | `CartService.java` / `CartServiceImpl.java` | Redis 购物车业务 |
 | `ImageStorageService.java` | 商品图片上传 |
@@ -412,7 +418,7 @@ config/
 | `V10__sku_soft_delete.sql` | SKU 软删除 |
 | `V11__basic_catalog_cleanup.sql` | 目录清理 |
 | `V12__restore_catalog_social_and_brand.sql` | 恢复目录、品牌和社交能力 |
-| `V13__stock_operation_idempotency.sql` | 库存操作幂等表 |
+| `V13__stock_operation_idempotency.sql` | 库存操作防重表 |
 | `ProductCatalogMigrationTest.java` | 目录迁移测试 |
 | `ProductDetailErrorTest.java` | 商品错误响应测试 |
 | `ImageStorageServiceTest.java` | 图片存储测试 |
@@ -458,14 +464,14 @@ config/
 | `V4__invoice_notifications.sql` | 通知和历史兼容结构 |
 | `V5__seata_undo_log.sql` | 历史事务表兼容 |
 | `V6__order_activity_id.sql` | 秒杀活动关联 |
-| `V7__order_compensation_and_seckill_idempotency.sql` | 补偿和秒杀幂等 |
+| `V7__order_compensation_and_seckill_idempotency.sql` | 补偿和秒杀防重复 |
 | `V8__basic_order_cleanup.sql` | 订单清理 |
 | `V9__order_lifecycle_coupon_logistics_aftersale.sql` | 生命周期、优惠券和物流 |
 | `V10__seckill_order_activity.sql` | 秒杀订单关联 |
 | `V11__refund_return_points_and_compensation.sql` | 退货、积分和补偿字段 |
 | `V12__transactional_refund_return_and_points.sql` | 累计退款、售后商品和活动状态索引 |
 | `OrderStateMachineTest.java` | 状态机测试 |
-| `SeckillOrderIdempotencyTest.java` | 秒杀下单幂等测试 |
+| `SeckillDuplicateRequestTest.java` | 秒杀下单防重复测试 |
 
 ## 13. coupon 模块
 
@@ -481,7 +487,7 @@ config/
 | `CouponOrderRequest.java` | 订单优惠券报价/锁定 |
 | `CouponCalculator.java` | 满减和折扣计算 |
 | `CouponService.java` | 优惠券全生命周期 |
-| `V1__coupon_foundation.sql` | 模板、用户券和幂等操作表 |
+| `V1__coupon_foundation.sql` | 模板、用户券和防重操作表 |
 | `CouponModuleSmokeTest.java` | 模块烟测 |
 | `CouponCalculatorTest.java` | 优惠金额测试 |
 
@@ -628,7 +634,9 @@ config/
 
 | 文件 | 作用 |
 |---|---|
+| `scripts/run-all.ps1` | 一键启动 8 个服务（`-Build` 先构建后端，缺前端 dist 时自动构建），启动后自检健康状态 |
 | `scripts/check-health.ps1` | 检查 Gateway 和服务健康状态 |
+| `scripts/e2e.ps1` | 70 条真实接口回归：目录、购物车、优惠券、下单支付、物流售后、秒杀、AI、后台、支付宝渠道 |
 | `scripts/acceptance-refund-flow.ps1` | 真实用户、订单、优惠券、积分、购物车、物流、退款和退货闭环验收 |
 | `scripts/load-test-seckill.ps1` | 秒杀并发压测，只输出本次真实结果，不预设 QPS |
 | `.github/workflows/ci.yml` | Java 17 Maven 测试、Node 22、Vitest 和前端构建 |
@@ -638,9 +646,9 @@ config/
 | 数据库 | 所属服务 | 主要数据 |
 |---|---|---|
 | `shop_user` | user | 用户、地址、登录审计、验证码相关、积分流水 |
-| `shop_product` | product | 商品、SKU、分类、品牌、收藏、历史、评价、库存幂等 |
+| `shop_product` | product | 商品、SKU、分类、品牌、收藏、历史、评价、库存防重 |
 | `shop_order` | order | 订单、明细、状态历史、物流、售后、退款商品、补偿任务 |
-| `shop_coupon` | coupon | 优惠券模板、用户优惠券、幂等操作日志 |
+| `shop_coupon` | coupon | 优惠券模板、用户优惠券、防重操作日志 |
 | `shop_payment` | payment | 支付单、退款账本、对账日志 |
 | `shop_seckill` | seckill | 活动、请求、用户限购和异步建单状态 |
 | `shop_ai` | ai | 会话、消息、Token 使用和调用审计 |
@@ -659,7 +667,7 @@ Flyway 在服务启动时按版本自动迁移。`V*__*.sql` 文件不可随意�
 - AI 调用限流。
 - 秒杀库存：`qilinmall:seckill:stock:{activityId}`。
 - 秒杀用户限购：`qilinmall:seckill:users:{activityId}:{userId}`。
-- 秒杀预约释放幂等键：`qilinmall:seckill:reservation:{token}`。
+- 秒杀预约释放防重键：`qilinmall:seckill:reservation:{token}`。
 - 下单短期防重复键：`order:trade:*`。
 
 ### RabbitMQ
@@ -677,15 +685,16 @@ Flyway 在服务启动时按版本自动迁移。`V*__*.sql` 文件不可随意�
 
 ### Nacos
 
-- 当前默认不启用。
-- 开启后用于服务注册和发现。
-- 未开启时通过 Spring Cloud Simple Discovery 和 env 中的固定服务地址调用。
+- 当前默认启用（`NACOS_ENABLED=true`），用于服务注册发现，Seata 的注册/配置也依赖它。
+- 即使 Nacos 不可用，`spring.cloud.discovery.client.simple.instances` 仍提供固定服务地址，Feign 可按服务名调用。
+- 需要完全关闭时在 `config/.env` 置 `NACOS_ENABLED=false`。
 
 ### Ollama
 
 - 运行 AI 导购模型。
 - 默认模型为 `qwen2.5:0.5b`。
-- 默认地址为 `http://192.168.160.1:11434`，模型质量受显存和模型规模影响。
+- 本机运行时默认地址为 `http://127.0.0.1:11434`；若后端部署在虚拟机、Ollama 运行在 Windows 宿主机，则改为宿主机 VMnet8 地址 `http://192.168.160.1:11434`，并让 Ollama 监听 `0.0.0.0`（设置环境变量 `OLLAMA_HOST=0.0.0.0` 后重启 Ollama）。
+- 模型质量受显存和模型规模影响。
 
 ## 21. 配置与启动
 
@@ -696,6 +705,9 @@ Copy-Item config/.env.example config/.env
 ```
 
 填充真实密码和密钥。`config/.env` 已被 Git 忽略，禁止提交数据库密码、JWT 密钥、内部令牌、邮箱授权码、支付宝私钥和 AI API Key。
+
+管理员账号由 Flyway 迁移初始化，并在 `config/.env` 里用 `SHOP_ADMIN_EMAIL` / `SHOP_ADMIN_PASSWORD` 与脚本、E2E 共用（两者必须与库里一致，否则 `scripts/acceptance-refund-flow.ps1` 第一步就会失败）。
+交付前请把 `.env.example` 中的占位口令改成你自己的强口令，并保证 `config/.env`、Flyway 初始化口令、验收脚本读到的值三者一致；首次部署后请立即改密。
 
 IDEA 打开根目录 `pom.xml` 后，可运行 `.run/Qilin All.run.xml` 一次启动：
 
@@ -759,6 +771,12 @@ npx.cmd playwright test
 .\scripts\acceptance-refund-flow.ps1
 ```
 
+接口全量回归（70 项，含支付宝渠道与 AI）：
+
+```powershell
+pwsh -NoProfile -File .\scripts\e2e.ps1
+```
+
 健康检查：
 
 ```powershell
@@ -781,6 +799,42 @@ npx.cmd playwright test
 
 1. 支付宝沙箱表单、验签、查单、关闭、退款和回跳代码已完成，但真实扣款需要人工扫码或买家账号交互。
 2. 本机没有 Docker 时，两个 Testcontainers 迁移测试会跳过。
-3. AI 导购依赖 Ollama，小模型工具调用和回答质量有限。
+3. AI 导购分两条路：消息里带品类/预算时用真实商品数据走规则推荐（不依赖模型，稳定）；其余问题走 Ollama（默认 `qwen2.5:0.5b`），0.5B 小模型的多轮和工具调用质量有限，会答非所问或把工具参数当正文吐出来，换更大模型即可改善。
 4. 运费目前固定为 0，多券叠加规则未开放。
 5. 当前项目适合作为大三 Java 后端实习简历主项目，不应虚构生产用户量、订单量或 QPS。
+
+## 24. 搜索、限流与分布式事务（可选增强）
+
+三个能力均默认关闭或采用宽松默认值，不改变原有启动、测试与补偿闭环；开启前请先准备对应中间件。
+
+### 24.1 Elasticsearch + IK 商品搜索
+
+- 服务端为 ES 7.17.24（`192.168.160.128:9200`）。当前镜像未安装 IK 分词器，需安装与版本一致的插件后才能创建 `ik_max_word` 索引：
+
+  ```bash
+  # 在 ES 容器内执行（容器名以实际为准），安装后重启 ES
+  bin/elasticsearch-plugin install https://release.infinilabs.com/analysis-ik/stable/elasticsearch-analysis-ik-7.17.24.zip
+  ```
+
+- 默认启用（`ES_ENABLED=true`）；可用 `ES_URIS`、`ES_USERNAME/PASSWORD`、`ES_PRODUCT_INDEX` 调整连接。ES 不可用时自动降级 MySQL，也可在 `config/.env` 置 `ES_ENABLED=false` 关闭。
+- 分词器自适应：启动时先按 `ik_max_word` 建索引；服务器没装 IK 就自动退回内置 `standard` 分词重建，并**校验线上索引实际使用的分词器**，与期望不一致（例如索引是被同步请求动态建出来的）会删除重建后再全量同步。
+  因此**不装 IK 也能用**，只是中文按字切分、召回偏保守；装了 IK 会自动使用，不需要改代码。
+- 行为：商品关键词检索走 ES（名称权重 3、`operator=AND` 保证"所有词元都命中"才召回，再叠加分类/品牌/价格/库存过滤与排序）；ES 未启用、索引重建失败或查询异常时自动降级回 MySQL `LIKE`，不影响商品浏览。
+- 同步：新增、修改、上下架、删除、库存变更在本地事务提交后增量写入 ES；索引为空时启动自动全量重建，也可由管理员调用 `POST /api/product/v1/admin/es/reindex` 手动重建。
+
+### 24.2 Sentinel 网关限流
+
+- 网关已接入 `spring-cloud-alibaba-sentinel-gateway`，默认按路由加载宽松 QPS 规则（`SENTINEL_DEFAULT_QPS=2000`），超限返回统一 JSON `code=429`。
+- 可选：启动 Sentinel Dashboard（如 `192.168.160.128:8858`），在 `.env` 配置 `SENTINEL_DASHBOARD`；规则也可在控制台动态推送。`SENTINEL_GATEWAY_RULES_ENABLED=false` 可关闭代码默认规则。
+
+### 24.3 Seata AT 分布式事务
+
+- order/product/coupon/user 已引入 `spring-cloud-starter-alibaba-seata`，四个业务库均有 `undo_log`（order/product 为 V5，coupon 为 V2，user 为 V8）。
+- 默认 `SEATA_ENABLED=true`、`SEATA_GLOBAL_TX_ENABLED=true`：下单失败由 Seata AT 依据 `undo_log` 自动回滚库存、优惠券、积分分支；支付、退款等不适合 AT 的链路仍走本地事务 + 防重复校验 + 补偿任务。
+- 环境前置（默认配置已开启，需确保以下就绪）：
+  1. 启动 Seata Server（TC），确认注册到 Nacos（`SEATA_NACOS_GROUP=SEATA_GROUP`），并在 Nacos 配置中心或 Seata `file.conf` 中配置事务组映射 `default_tx_group -> default`（`SEATA_TX_GROUP`、`SEATA_CLUSTER` 可改）。
+  2. Nacos 已启动（`NACOS_ENABLED=true`，Seata 注册/配置依赖 Nacos）。
+  3. 各业务库已执行 `undo_log` 迁移（order/product 为 V5，coupon 为 V2，user 为 V8）。
+- 回退方式：若 Seata Server/Nacos 暂未就绪，可在 `config/.env` 置 `SEATA_GLOBAL_TX_ENABLED=false`，下单失败改走手动补偿与定时重试；`SEATA_ENABLED=false` 则完全不初始化 Seata 数据源代理。
+- 支付、退款、支付宝回调等跨外部系统的链路不使用 AT，仍由支付账本、防重复校验与补偿重试保证一致性。
+- 说明：代码编译与单元测试在离线环境通过（测试配置会关闭外部中间件依赖）；Seata AT 的真实全局回滚需在 Seata Server/Nacos/MySQL 就绪后联调验证。

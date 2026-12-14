@@ -6,6 +6,7 @@ import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.stereotype.Component;
 
 import java.util.Date;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -45,15 +46,11 @@ public class TokenStore {
      * @param remainSecs  还要拉黑多少秒（一般传 token 的剩余有效期）
      */
     public static void blacklist(String token, long remainSecs) {
-        if (redis == null || token == null || token.isEmpty()) {
+        // token 本来就过期了（remainSecs<=0）也不用记
+        if (redis == null || token == null || token.isEmpty() || remainSecs <= 0) {
             return;
         }
-        if (remainSecs <= 0) {
-            // token 本来就过期了，不用记
-            return;
-        }
-        String key = BLACKLIST_PREFIX + CommonUtil.MD5(JWTUtil.stripPrefix(token));
-        redis.opsForValue().set(key, "1", remainSecs, TimeUnit.SECONDS);
+        redis.opsForValue().set(blacklistKey(token), "1", remainSecs, TimeUnit.SECONDS);
         log.info("token 已加入黑名单，剩余 {} 秒", remainSecs);
     }
 
@@ -79,42 +76,70 @@ public class TokenStore {
     }
 
     /**
-     * 这个 token 是否已经被登出
+     * 这个 token 是否已经被登出（没有已解析的 claims 时，本方法内部会解析一次）。
      */
     public static boolean isBlacklisted(String token) {
+        return isBlacklisted(token, null);
+    }
+
+    /**
+     * 这个 token 是否已经被登出，复用调用方**已经解析过**的 claims。
+     *
+     * <p>为什么加这个重载：拦截器为了拿 userId / role 本来就要验签解析一次，
+     * 这里再解析一次等于每个请求多做一次 HMAC-SHA 验签。把 claims 传进来即可省掉。
+     *
+     * <p>同时把「黑名单 key」和「用户级撤销时间」合并成一次 {@code MGET}：
+     * 原来是 {@code hasKey} + {@code get} 两次往返，现在一次。
+     */
+    public static boolean isBlacklisted(String token, Claims parsedClaims) {
         if (redis == null || token == null || token.isEmpty()) {
             return false;
         }
-        String key = BLACKLIST_PREFIX + CommonUtil.MD5(JWTUtil.stripPrefix(token));
-        if (Boolean.TRUE.equals(redis.hasKey(key))) {
+        Claims claims = parsedClaims != null ? parsedClaims : JWTUtil.checkJWT(token);
+        Long userId = claimsId(claims);
+        String blacklistKey = blacklistKey(token);
+        if (userId == null) {
+            // token 本身解析不出来（过期/被改）：只需要判黑名单，不需要查用户级撤销
+            return Boolean.TRUE.equals(redis.hasKey(blacklistKey));
+        }
+        List<String> values = redis.opsForValue()
+                .multiGet(List.of(blacklistKey, USER_VALID_AFTER_PREFIX + userId));
+        if (values == null || values.isEmpty()) {
+            return false;
+        }
+        if ("1".equals(values.get(0))) {
             return true;
         }
-
-        Claims claims = JWTUtil.checkJWT(token);
-        if (claims == null || claims.get("id") == null) {
-            return false;
-        }
-        Long userId;
-        try {
-            userId = claims.get("id", Long.class);
-        } catch (Exception e) {
-            return false;
-        }
-        String validAfter = redis.opsForValue().get(USER_VALID_AFTER_PREFIX + userId);
+        String validAfter = values.size() > 1 ? values.get(1) : null;
         if (validAfter == null) {
             return false;
         }
-        Date issuedAt = claims.getIssuedAt();
         try {
-            return isIssuedBefore(issuedAt, validAfter);
+            return isIssuedBefore(claims == null ? null : claims.getIssuedAt(), validAfter);
         } catch (NumberFormatException e) {
             log.warn("用户 {} 的 token 撤销时间格式错误", userId);
             return false;
         }
     }
 
+    private static Long claimsId(Claims claims) {
+        if (claims == null || claims.get("id") == null) {
+            return null;
+        }
+        try {
+            return claims.get("id", Long.class);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     static boolean isIssuedBefore(Date issuedAt, String validAfterSeconds) {
         return issuedAt != null
                 && issuedAt.getTime() / 1000 < Long.parseLong(validAfterSeconds);
+    }
+
+    /** 黑名单 key：同一 token 带不带前缀都落到同一个 key 上 */
+    private static String blacklistKey(String token) {
+        return BLACKLIST_PREFIX + CommonUtil.MD5(JWTUtil.stripPrefix(token));
     }
 }

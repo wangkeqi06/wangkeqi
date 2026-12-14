@@ -2,7 +2,6 @@ package com.qilin.common.interceptors;
 
 import com.qilin.common.annotation.AdminOnly;
 import com.qilin.common.constants.BizCodeEnum;
-import com.qilin.common.constants.Constants.UserRoleEnum;
 import com.qilin.common.exception.BizException;
 import com.qilin.common.utils.JWTUtil;
 import com.qilin.common.utils.TokenStore;
@@ -12,6 +11,8 @@ import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpMethod;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
+
+import java.util.Arrays;
 
 /**
  * 管理员权限拦截器
@@ -39,9 +40,12 @@ public class AdminInterceptor implements HandlerInterceptor {
             return true;
         }
         HandlerMethod method = (HandlerMethod) handler;
-        boolean needAdmin = method.hasMethodAnnotation(AdminOnly.class)
-                || method.getBeanType().isAnnotationPresent(AdminOnly.class);
-        if (!needAdmin) {
+        // 方法上有 @AdminOnly 优先，其次类上；都没有则不需要鉴权
+        AdminOnly adminOnly = method.getMethodAnnotation(AdminOnly.class);
+        if (adminOnly == null) {
+            adminOnly = method.getBeanType().getAnnotation(AdminOnly.class);
+        }
+        if (adminOnly == null) {
             return true;
         }
 
@@ -49,29 +53,18 @@ public class AdminInterceptor implements HandlerInterceptor {
         if (token == null || token.isEmpty()) {
             throw new BizException(BizCodeEnum.NOT_LOGIN);
         }
-        if (TokenStore.isBlacklisted(token)) {
-            throw new BizException(BizCodeEnum.TOKEN_INVALID);
-        }
-        Claims claims = JWTUtil.checkJWT(token);
+        // 复用同一请求里 LoginInterceptor 已经解析好的 claims，避免重复验签 + 重复查 Redis
+        Claims claims = JwtRequestContext.get(request);
         if (claims == null) {
-            throw new BizException(BizCodeEnum.TOKEN_INVALID);
+            claims = JWTUtil.checkJWT(token);
+            if (claims == null || TokenStore.isBlacklisted(token, claims)) {
+                throw new BizException(BizCodeEnum.TOKEN_INVALID);
+            }
+            JwtRequestContext.set(request, claims);
         }
         Integer role = claims.get("role", Integer.class);
-        AdminOnly adminOnly = method.getMethodAnnotation(AdminOnly.class);
-        if (adminOnly == null) {
-            adminOnly = method.getBeanType().getAnnotation(AdminOnly.class);
-        }
-        UserRoleEnum[] allowed = adminOnly == null
-                ? new UserRoleEnum[]{UserRoleEnum.ADMIN} : adminOnly.roles();
-        boolean permitted = false;
-        if (role != null) {
-            for (UserRoleEnum allowedRole : allowed) {
-                if (allowedRole.getIndex() == role) {
-                    permitted = true;
-                    break;
-                }
-            }
-        }
+        boolean permitted = role != null
+                && Arrays.stream(adminOnly.roles()).anyMatch(allowed -> allowed.getIndex() == role);
         if (!permitted) {
             throw new BizException(BizCodeEnum.NO_PERMISSION);
         }

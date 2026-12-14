@@ -21,10 +21,12 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
@@ -128,9 +130,9 @@ public class CartServiceImpl implements CartService {
             Map<Long, Product> productMap = productService.listByIds(productIds).stream()
                     .collect(Collectors.toMap(Product::getId, product -> product));
             List<Long> skuIds = items.stream().map(CartItem::getSkuId)
-                    .filter(java.util.Objects::nonNull).collect(Collectors.toList());
+                    .filter(Objects::nonNull).collect(Collectors.toList());
             Map<Long, ProductSku> skuMap = skuIds.isEmpty()
-                    ? java.util.Collections.emptyMap()
+                    ? Collections.emptyMap()
                     : productSkuDao.selectBatchIds(skuIds).stream()
                     .collect(Collectors.toMap(ProductSku::getId, sku -> sku));
             for (CartItem item : items) {
@@ -202,8 +204,7 @@ public class CartServiceImpl implements CartService {
             throw new BizException(BizCodeEnum.CART_NUM_ERROR);
         }
         String key = cartKey();
-        String field = itemKey;
-        CartItem item = toCartItem(redisTemplate.opsForHash().get(key, field));
+        CartItem item = toCartItem(redisTemplate.opsForHash().get(key, itemKey));
         if (item == null) {
             throw new BizException(BizCodeEnum.CART_ITEM_NOT_EXIST);
         }
@@ -222,7 +223,7 @@ public class CartServiceImpl implements CartService {
         item.setNum(num);
         item.setStock(sku.getStock());
         item.setStockEnough(sku.getStock() == null || num <= sku.getStock());
-        redisTemplate.opsForHash().put(key, field, item);
+        redisTemplate.opsForHash().put(key, itemKey, item);
     }
 
     /**
@@ -234,13 +235,12 @@ public class CartServiceImpl implements CartService {
             throw new BizException(BizCodeEnum.PRODUCT_PARAM_ERROR);
         }
         String key = cartKey();
-        String field = itemKey;
-        CartItem item = toCartItem(redisTemplate.opsForHash().get(key, field));
+        CartItem item = toCartItem(redisTemplate.opsForHash().get(key, itemKey));
         if (item == null) {
             throw new BizException(BizCodeEnum.CART_ITEM_NOT_EXIST);
         }
         item.setChecked(checked == null || checked);
-        redisTemplate.opsForHash().put(key, field, item);
+        redisTemplate.opsForHash().put(key, itemKey, item);
     }
 
     @Override

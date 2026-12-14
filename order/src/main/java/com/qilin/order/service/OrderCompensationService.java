@@ -32,7 +32,11 @@ public class OrderCompensationService {
                     """, orderNo, taskKey, action, productId, skuId, quantity,
                     reference, amount, StrUtil.maxLength(error, 1000));
         } catch (Exception e) {
-            log.error("写入订单补偿任务失败 orderNo={}, action={}", orderNo, action, e);
+            // 这里不能把异常抛出去打断主流程（调用方都在 catch 块里做最后一道兜底），
+            // 但绝对不能静默：补偿写不进去意味着"钱的兜底网"破了，必须能被告警抓到。
+            // 统一用 [COMPENSATION_LOST] 前缀，方便日志平台直接配关键字告警。
+            log.error("[COMPENSATION_LOST] 写入订单补偿任务失败 orderNo={}, taskKey={}, action={}",
+                    orderNo, taskKey, action, e);
         }
     }
 }

@@ -25,7 +25,6 @@ import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +37,19 @@ public class SeckillService {
     private static final String STOCK_PREFIX = "qilinmall:seckill:stock:";
     private static final String USER_PREFIX = "qilinmall:seckill:users:";
     private static final String RESERVATION_PREFIX = "qilinmall:seckill:reservation:";
+
+    /** 活动状态：0=待预热 1=预热完成 2=进行中 3=已结束 4=已下架 */
+    private static final int STATUS_READY = 1;
+    private static final int STATUS_RUNNING = 2;
+
+    /** 预约单状态：0=排队中（SQL 里另有 1=已建单 / 2=失败 / 3=已关闭） */
+    private static final int REQUEST_PENDING = 0;
+
+    /** 库存 key 的最短保留时间（秒），避免活动刚开始就被 TTL 清掉 */
+    private static final long MIN_STOCK_TTL_SECONDS = 3600L;
+    /** 预约标记的多余保留时间（秒）：活动结束后再留一天 */
+    private static final long TTL_MARGIN_SECONDS = 86_400L;
+
     static final String RESERVE_LUA = """
             local stock = redis.call('GET', KEYS[1])
             if not stock then return -3 end
@@ -90,12 +102,11 @@ public class SeckillService {
     }
 
     public Map<String, Object> activity(Long id) {
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT * FROM seckill_activity WHERE id=? AND status IN (1,2)", id);
-        if (rows.isEmpty()) {
+        Map<String, Object> row = rawActivity(id);
+        if (!isSellable(row)) {
             throw new BizException(404, "秒杀活动不存在");
         }
-        return rows.get(0);
+        return row;
     }
 
     public Long create(ActivityCreateRequest request, Long adminId) {
@@ -120,16 +131,28 @@ public class SeckillService {
                 request.getSeckillPrice().setScale(2, RoundingMode.HALF_UP),
                 request.getTotalStock(), request.getTotalStock(), request.getPerUserLimit(),
                 Timestamp.valueOf(request.getStartTime()), Timestamp.valueOf(request.getEndTime()), adminId);
-        return jdbc.queryForObject("SELECT MAX(id) FROM seckill_activity WHERE create_by=?", Long.class, adminId);
+        return jdbc.queryForObject(
+                "SELECT MAX(id) FROM seckill_activity WHERE create_by=?", Long.class, adminId);
     }
 
     public void preheat(Long activityId) {
         Map<String, Object> activity = rawActivity(activityId);
+        int status = number(activity.get("status"));
+        if (status == STATUS_RUNNING) {
+            // 原来这里是"先无条件写 Redis、再条件更新状态"：对进行中的活动点一次预热，
+            // 已售出的库存会被 available_stock 覆盖回去，等于凭空多出卖不完的货。
+            throw new BizException(409, "活动进行中，不能重复预热");
+        }
+        long ttl = stockTtlSeconds(activity.get("end_time"));
+        if (status == STATUS_READY) {
+            // 已经预热过：只续 TTL，绝不覆盖已有库存值（覆盖会把已售的加回来）
+            redis.expire(STOCK_PREFIX + activityId, Duration.ofSeconds(ttl));
+            return;
+        }
         int stock = number(activity.get("available_stock"));
-        long ttl = Math.max(3600, Duration.between(LocalDateTime.now(),
-                localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
-        redis.opsForValue().set(STOCK_PREFIX + activityId, String.valueOf(stock), Duration.ofSeconds(ttl));
-        jdbc.update("UPDATE seckill_activity SET status=1 WHERE id=? AND status IN (0,1,4)", activityId);
+        redis.opsForValue().set(STOCK_PREFIX + activityId, String.valueOf(stock),
+                Duration.ofSeconds(ttl));
+        jdbc.update("UPDATE seckill_activity SET status=1 WHERE id=? AND status IN (0,4)", activityId);
     }
 
     public void offline(Long activityId) {
@@ -142,14 +165,14 @@ public class SeckillService {
                 || request.getRequestId().length() > 64 || request.getAddressId() == null) {
             throw new BizException(400, "秒杀请求参数不完整");
         }
-        Map<String, Object> existing = requestByRequestId(request.getRequestId());
-        if (existing != null) {
-            requireOwnRequest(existing, activityId, userId);
-            return requestResult(existing);
+        // 幂等：同一个 requestId 重放时直接返回已存在的结果
+        Map<String, Object> existed = existingResult(request.getRequestId(), activityId, userId);
+        if (existed != null) {
+            return existed;
         }
         Map<String, Object> activity = rawActivity(activityId);
         LocalDateTime now = LocalDateTime.now();
-        if (number(activity.get("status")) != 1 && number(activity.get("status")) != 2) {
+        if (!isSellable(activity)) {
             throw new BizException(409, "秒杀活动尚未开始或已下架");
         }
         if (now.isBefore(localDateTime(activity.get("start_time")))) {
@@ -167,40 +190,28 @@ public class SeckillService {
                     VALUES (?, ?, ?, ?, 0, DATE_ADD(NOW(), INTERVAL 10 MINUTE))
                     """, request.getRequestId(), activityId, userId, token);
         } catch (DuplicateKeyException e) {
-            Map<String, Object> duplicate = requestByRequestId(request.getRequestId());
+            Map<String, Object> duplicate = existingResult(request.getRequestId(), activityId, userId);
             if (duplicate != null) {
-                requireOwnRequest(duplicate, activityId, userId);
-                return requestResult(duplicate);
+                return duplicate;
             }
             throw new BizException(409, "您已参加过该秒杀活动");
         }
 
         ensurePreheated(activity);
-        long ttl = Math.max(3600, Duration.between(now,
-                localDateTime(activity.get("end_time"))).toSeconds() + 86_400);
         Long result = redis.execute(new DefaultRedisScript<>(RESERVE_LUA, Long.class),
                 List.of(STOCK_PREFIX + activityId, userKey(activityId, userId)),
-                String.valueOf(ttl), String.valueOf(number(activity.get("per_user_limit"))));
-        long code = result == null ? -3 : result;
-        if (code < 0) {
-            String message = code == -2 ? "已达到每人限购数量"
-                    : code == -1 ? "秒杀商品已抢完" : "秒杀库存尚未预热";
+                String.valueOf(stockTtlSeconds(activity.get("end_time"))),
+                String.valueOf(number(activity.get("per_user_limit"))));
+        long remaining = result == null ? -3 : result;
+        if (remaining < 0) {
+            String message = stockFailureMessage(remaining);
             failRequest(request.getRequestId(), message);
             throw new BizException(409, message);
         }
 
-        SeckillOrderMessage message = new SeckillOrderMessage();
-        message.setRequestId(request.getRequestId());
-        message.setReservationToken(token);
-        message.setActivityId(activityId);
-        message.setUserId(userId);
-        message.setAddressId(request.getAddressId());
-        message.setProductId(((Number) activity.get("product_id")).longValue());
-        message.setSkuId(((Number) activity.get("sku_id")).longValue());
-        message.setNum(1);
-        message.setPrice((BigDecimal) activity.get("seckill_price"));
         try {
-            rabbitTemplate.convertAndSend(RabbitConfig.EXCHANGE, RabbitConfig.ORDER_ROUTING_KEY, message);
+            rabbitTemplate.convertAndSend(RabbitConfig.EXCHANGE, RabbitConfig.ORDER_ROUTING_KEY,
+                    buildOrderMessage(request, activity, activityId, userId, token));
         } catch (Exception e) {
             release(activityId, userId, token);
             failRequest(request.getRequestId(), "消息投递失败");
@@ -208,8 +219,8 @@ public class SeckillService {
         }
         Map<String, Object> resultData = new LinkedHashMap<>();
         resultData.put("requestId", request.getRequestId());
-        resultData.put("status", 0);
-        resultData.put("remaining", code);
+        resultData.put("status", REQUEST_PENDING);
+        resultData.put("remaining", remaining);
         resultData.put("message", "抢购成功，订单创建中");
         return resultData;
     }
@@ -219,7 +230,7 @@ public class SeckillService {
         if (request == null) {
             throw new BizException(404, "秒杀请求不存在");
         }
-        if (((Number) request.get("user_id")).longValue() != userId) {
+        if (longValue(request, "user_id") != userId) {
             throw new BizException(403, "无权查看该秒杀请求");
         }
         return requestResult(request);
@@ -228,10 +239,8 @@ public class SeckillService {
     @RabbitListener(queues = RabbitConfig.ORDER_QUEUE)
     public void consumeOrder(SeckillOrderMessage message) {
         Map<String, Object> request = requestByRequestId(message.getRequestId());
-        if (request == null || number(request.get("status")) == 1) {
-            return;
-        }
-        if (number(request.get("status")) != 0) {
+        // 不存在、已建单或已失败/关闭的请求都不再处理
+        if (request == null || number(request.get("status")) != REQUEST_PENDING) {
             return;
         }
         try {
@@ -278,8 +287,7 @@ public class SeckillService {
                 WHERE id=? AND status=1
                 """, request.get("id"));
         if (updated == 1) {
-            release(((Number) request.get("activity_id")).longValue(),
-                    ((Number) request.get("user_id")).longValue(),
+            release(longValue(request, "activity_id"), longValue(request, "user_id"),
                     String.valueOf(request.get("reservation_token")));
             jdbc.update("""
                     UPDATE seckill_activity SET available_stock=LEAST(total_stock, available_stock+1)
@@ -308,8 +316,7 @@ public class SeckillService {
                     WHERE id=? AND status=0
                     """, request.get("id"));
             if (updated == 1) {
-                release(((Number) request.get("activity_id")).longValue(),
-                        ((Number) request.get("user_id")).longValue(),
+                release(longValue(request, "activity_id"), longValue(request, "user_id"),
                         String.valueOf(request.get("reservation_token")));
             }
         }
@@ -328,9 +335,74 @@ public class SeckillService {
     }
 
     private void ensurePreheated(Map<String, Object> activity) {
-        Long id = ((Number) activity.get("id")).longValue();
-        redis.opsForValue().setIfAbsent(STOCK_PREFIX + id,
-                String.valueOf(number(activity.get("available_stock"))), Duration.ofDays(2));
+        Long id = longValue(activity, "id");
+        // 原来固定写死 Duration.ofDays(2)，比活动结束时间早很多：活动还在进行、
+        // 库存 key 却过期了，下一个请求就会用 DB 的 available_stock 重新回填。
+        // 必须和 preheat() 用同一个 TTL 口径（活动结束时间 + 余量）。
+        long ttl = stockTtlSeconds(activity.get("end_time"));
+        int dbStock = number(activity.get("available_stock"));
+        // DB 的 available_stock 只在消费端建单成功后才 -1，从预约到建单之间最长有
+        // 10 分钟窗口。直接拿它回填等于把"在途预约"再卖一遍，所以先扣掉在途数量。
+        Integer pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM seckill_request WHERE activity_id=? AND status IN (0,1)",
+                Integer.class, id);
+        int inFlight = pending == null ? 0 : pending;
+        int safeStock = Math.max(0, dbStock - inFlight);
+        Boolean filled = redis.opsForValue().setIfAbsent(STOCK_PREFIX + id,
+                String.valueOf(safeStock), Duration.ofSeconds(ttl));
+        if (Boolean.TRUE.equals(filled)) {
+            log.warn("秒杀库存 key 缺失，已回填 activityId={} dbStock={} inFlight={} safeStock={} ttl={}s",
+                    id, dbStock, inFlight, safeStock, ttl);
+        }
+    }
+
+    /**
+     * 同一 requestId 已经存在时的统一出口：校验归属后返回历史结果，不存在返回 null。
+     * reserve 的入口检查与 DuplicateKeyException 兜底共用。
+     */
+    private Map<String, Object> existingResult(String requestId, Long activityId, Long userId) {
+        Map<String, Object> existing = requestByRequestId(requestId);
+        if (existing == null) {
+            return null;
+        }
+        requireOwnRequest(existing, activityId, userId);
+        return requestResult(existing);
+    }
+
+    /** 库存 key 的 TTL：活动结束时间 + 余量，且不少于 1 小时 */
+    private long stockTtlSeconds(Object endTime) {
+        return Math.max(MIN_STOCK_TTL_SECONDS,
+                Duration.between(LocalDateTime.now(), localDateTime(endTime)).toSeconds()
+                        + TTL_MARGIN_SECONDS);
+    }
+
+    /** Lua 脚本返回负值时的失败文案 */
+    private String stockFailureMessage(long code) {
+        return switch ((int) code) {
+            case -2 -> "已达到每人限购数量";
+            case -1 -> "秒杀商品已抢完";
+            default -> "秒杀库存尚未预热";
+        };
+    }
+
+    private boolean isSellable(Map<String, Object> activity) {
+        int status = number(activity.get("status"));
+        return status == STATUS_READY || status == STATUS_RUNNING;
+    }
+
+    private SeckillOrderMessage buildOrderMessage(ReservationRequest request, Map<String, Object> activity,
+                                                  Long activityId, Long userId, String token) {
+        SeckillOrderMessage message = new SeckillOrderMessage();
+        message.setRequestId(request.getRequestId());
+        message.setReservationToken(token);
+        message.setActivityId(activityId);
+        message.setUserId(userId);
+        message.setAddressId(request.getAddressId());
+        message.setProductId(longValue(activity, "product_id"));
+        message.setSkuId(longValue(activity, "sku_id"));
+        message.setNum(1);
+        message.setPrice((BigDecimal) activity.get("seckill_price"));
+        return message;
     }
 
     private Map<String, Object> rawActivity(Long activityId) {
@@ -349,8 +421,8 @@ public class SeckillService {
     }
 
     private void requireOwnRequest(Map<String, Object> request, Long activityId, Long userId) {
-        if (((Number) request.get("activity_id")).longValue() != activityId
-                || ((Number) request.get("user_id")).longValue() != userId) {
+        if (longValue(request, "activity_id") != activityId
+                || longValue(request, "user_id") != userId) {
             throw new BizException(403, "无权查看该秒杀请求");
         }
     }
@@ -374,7 +446,8 @@ public class SeckillService {
     private void validateActivity(ActivityCreateRequest request) {
         if (request == null || request.getTitle() == null || request.getTitle().isBlank()
                 || request.getProductId() == null || request.getSkuId() == null
-                || request.getSeckillPrice() == null || request.getSeckillPrice().compareTo(BigDecimal.ZERO) <= 0
+                || request.getSeckillPrice() == null
+                || request.getSeckillPrice().compareTo(BigDecimal.ZERO) <= 0
                 || request.getTotalStock() == null || request.getTotalStock() <= 0
                 || request.getPerUserLimit() == null || request.getPerUserLimit() <= 0
                 || request.getPerUserLimit() > request.getTotalStock()
@@ -382,6 +455,11 @@ public class SeckillService {
                 || !request.getEndTime().isAfter(request.getStartTime())) {
             throw new BizException(400, "秒杀活动配置不合法");
         }
+    }
+
+    /** JDBC 回来的数字类型不固定，统一取 long（原先每处都写一遍强转，集中到这里） */
+    private long longValue(Map<String, Object> row, String key) {
+        return ((Number) row.get(key)).longValue();
     }
 
     private int number(Object value) {

@@ -3,6 +3,7 @@ package com.qilin.common.utils;
 import com.qilin.common.vo.LoginUser;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jws;
+import io.jsonwebtoken.JwtBuilder;
 import io.jsonwebtoken.Jwts;
 import io.jsonwebtoken.security.Keys;
 import jakarta.servlet.http.HttpServletRequest;
@@ -97,24 +98,7 @@ public class JWTUtil {
      * @return 带前缀的 token
      */
     public static String geneJsonWebToken(LoginUser loginUser) {
-        if (loginUser == null) {
-            throw new NullPointerException("loginUser对象为空");
-        }
-
-        String token = Jwts.builder()
-                .setSubject(SUBJECT)
-                // payload 里放的是"够用就好"的字段：后续接口从 token 里取 id 查库
-                .claim("head_img", loginUser.getHeadImg())
-                .claim("id", loginUser.getId())
-                .claim("name", loginUser.getName())
-                .claim("mail", loginUser.getMail())
-                .claim("role", loginUser.getRole() == null ? 0 : loginUser.getRole())
-                .setIssuedAt(new Date())                                   // 签发时间
-                .setExpiration(new Date(System.currentTimeMillis() + expireMillis))  // 过期时间
-                .signWith(key())                                           // 用密钥签名
-                .compact();
-
-        return tokenPrefix + token;
+        return buildToken(loginUser, null);
     }
 
     /**
@@ -128,21 +112,32 @@ public class JWTUtil {
      * @return token
      */
     public static String geneJsonWebToken(LoginUser loginUser, HttpServletRequest request) {
+        return buildToken(loginUser, request);
+    }
+
+    /**
+     * 生成 token 的唯一实现：request 为空时不写入 deviceInfo（与历史单参重载的行为一致）
+     */
+    private static String buildToken(LoginUser loginUser, HttpServletRequest request) {
         if (loginUser == null) {
             throw new NullPointerException("loginUser对象为空");
         }
 
-        String token = Jwts.builder()
+        JwtBuilder builder = Jwts.builder()
                 .setSubject(SUBJECT)
+                // payload 里放的是"够用就好"的字段：后续接口从 token 里取 id 查库
                 .claim("head_img", loginUser.getHeadImg())
                 .claim("id", loginUser.getId())
                 .claim("name", loginUser.getName())
                 .claim("mail", loginUser.getMail())
-                .claim("role", loginUser.getRole() == null ? 0 : loginUser.getRole())
-                .claim("deviceInfo", CommonUtil.getDeviceInfo(request))
-                .setIssuedAt(new Date())
-                .setExpiration(new Date(System.currentTimeMillis() + expireMillis))
-                .signWith(key())
+                .claim("role", loginUser.getRole() == null ? 0 : loginUser.getRole());
+        if (request != null) {
+            builder.claim("deviceInfo", CommonUtil.getDeviceInfo(request));
+        }
+        String token = builder
+                .setIssuedAt(new Date())                                   // 签发时间
+                .setExpiration(new Date(System.currentTimeMillis() + expireMillis))  // 过期时间
+                .signWith(key())                                           // 用密钥签名
                 .compact();
 
         return tokenPrefix + token;

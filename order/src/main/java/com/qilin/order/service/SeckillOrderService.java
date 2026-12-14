@@ -48,15 +48,9 @@ public class SeckillOrderService {
     public Map<String, Object> create(SeckillOrderDto dto) {
         validate(dto);
         String tradeNo = tradeNo(dto);
-        List<Map<String, Object>> existing = jdbc.queryForList(
-                "SELECT order_no, pay_amount FROM orders WHERE user_id=? AND trade_no=?",
-                dto.getUserId(), tradeNo);
-        if (!existing.isEmpty()) {
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("orderNo", existing.get(0).get("order_no"));
-            result.put("payAmount", existing.get(0).get("pay_amount"));
-            result.put("idempotent", true);
-            return result;
+        Map<String, Object> existing = idempotentResult(dto.getUserId(), tradeNo);
+        if (existing != null) {
+            return existing;
         }
 
         AddressDto address = toBean(
@@ -96,13 +90,11 @@ public class SeckillOrderService {
                     address.getReceiveName(), address.getPhone(), fullAddress(address), total,
                     total.subtract(pay), pay);
         } catch (DuplicateKeyException e) {
-            Long id = jdbc.queryForObject("SELECT id FROM orders WHERE user_id=? AND trade_no=?",
-                    Long.class, dto.getUserId(), tradeNo);
-            Map<String, Object> result = new LinkedHashMap<>();
-            result.put("orderNo", jdbc.queryForObject("SELECT order_no FROM orders WHERE id=?", String.class, id));
-            result.put("payAmount", jdbc.queryForObject("SELECT pay_amount FROM orders WHERE id=?", BigDecimal.class, id));
-            result.put("idempotent", true);
-            return result;
+            Map<String, Object> duplicate = idempotentResult(dto.getUserId(), tradeNo);
+            if (duplicate != null) {
+                return duplicate;
+            }
+            throw e;
         }
         Long orderId = jdbc.queryForObject("SELECT id FROM orders WHERE order_no=?", Long.class, orderNo);
         jdbc.update("""
@@ -127,6 +119,24 @@ public class SeckillOrderService {
         result.put("orderNo", orderNo);
         result.put("payAmount", pay);
         result.put("idempotent", false);
+        return result;
+    }
+
+    /**
+     * 幂等查询：同一 (userId, tradeNo) 已建过单时返回历史结果，否则返回 null。
+     * 正常入口与 DuplicateKeyException 兜底共用。
+     */
+    private Map<String, Object> idempotentResult(Long userId, String tradeNo) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT order_no, pay_amount FROM orders WHERE user_id=? AND trade_no=?",
+                userId, tradeNo);
+        if (rows.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("orderNo", rows.get(0).get("order_no"));
+        result.put("payAmount", rows.get(0).get("pay_amount"));
+        result.put("idempotent", true);
         return result;
     }
 
